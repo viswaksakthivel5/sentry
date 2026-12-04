@@ -98,7 +98,7 @@ jobs:
           npm ci --no-audit
           npx playwright install --with-deps chromium
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: frontend-dist
           path: frontend/dist
