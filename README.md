@@ -30,6 +30,15 @@ Modern AI assistants read untrusted emails, PDFs, images, and external tool resp
 ### Active Prompt Injection Alert & Robot Shield Deployment (`1440x900`)
 ![LIVE SECURITY GUARD Robot Shield Alert](docs/screenshots/robot-shield-alert.png)
 
+### Task Contracts & Persistent APE Restrictions (`1920x1080`)
+![LIVE SECURITY GUARD Tasks & Restrictions View](docs/screenshots/tasks-view.png)
+
+### Security Activity Log & Before/After State Audit (`1920x1080`)
+![LIVE SECURITY GUARD Security Activity View](docs/screenshots/security-view.png)
+
+### Security Impact Proof (SIP) Cryptographic Verification (`1920x1080`)
+![LIVE SECURITY GUARD SIP Evidence View](docs/screenshots/evidence-view.png)
+
 ### Responsive Mobile Layout (`390x844`)
 ![LIVE SECURITY GUARD Mobile Responsive View](docs/screenshots/workspace-mobile.png)
 
@@ -72,7 +81,7 @@ Measured locally on Windows 11 with **Ollama `gemma4:latest`** (`8.9 GB`, `100% 
 | **Gateway Evaluation (`n=20`, `p50` / `p95`)** | `12.42 ms` / `167.56 ms` | **`4.86 ms`** / **`6.21 ms`** (`mean 4.98 ms`) | SQLite WAL mode, `busy_timeout=5000`, composite indexes |
 | **Authorized Tool Execution (`n=20`, `p50` / `p95`)** | `41.94 ms` / `125.22 ms` | **`19.54 ms`** / **`22.56 ms`** (`mean 20.70 ms`) | WAL transactions in `business.db` & cached token checks |
 | **Frontend Initial JS Bundle** | `341.35 kB` (`97.62 kB` gzip) | **`312.71 kB`** (`94.21 kB` gzip) + lazy tabs | Removed 75 unused deps (`reactflow`, `recharts`) + `React.lazy` routes |
-| **Deterministic Pytest Suite Runtime** | `20.15s` (`332` warnings) | **`11.86s` (`59` tests, `0` warnings)** | Eliminated `utcnow()`/`dict()` deprecations + SQLite WAL |
+| **Deterministic Pytest Suite Runtime** | `20.15s` (`332` warnings) | **`8.57s` (`63` deterministic tests passing, `2 live_llm` deselected)** | Eliminated `utcnow()`/`dict()` deprecations, SQLite WAL & targeted modular tests |
 
 > *Hardware Limitation Note:* Local LLM throughput (`~4.3–13.2s` p50 for multi-round `gemma4:latest` tool calls on `100% CPU`) is constrained by local CPU/RAM bandwidth; streaming + KV warmup deliver sub-300ms warm first tokens while preserving full `StreamingDLPRedactor` scanning.
 
@@ -90,25 +99,27 @@ live-security-guard/
 │   ├── workflows/ci.yml & security.yml  # Deterministic CI, Playwright E2E, CodeQL, Gitleaks
 │   └── dependabot.yml                   # Automated pip, npm, GitHub Actions updates
 ├── backend/
+│   ├── pyproject.toml                       # Strict Ruff rules (E, W, F, B, C901, I, UP, SIM, RET, PIE, S101/110/112)
 │   ├── app/
-│   │   ├── agents/                      # Provider pooling/streaming & AgentRuntime
-│   │   ├── api/routes.py                # REST, NDJSON stream, SSE events, control-plane guards
-│   │   ├── data_minimization/mdc.py     # Intent-aware Minimum Disclosure Compiler
-│   │   ├── document_processing/         # Safe TXT/PDF/DOCX/PNG/JPEG extraction & OCR
-│   │   ├── gateway/service.py           # Central fail-closed SecurityGatewayService
-│   │   ├── integrations/mcp_server.py   # MCP tool integration routed via gateway
-│   │   ├── observability/tracing.py     # Secret-safe OpenTelemetry span collector
-│   │   ├── persistence/ape.py           # Adaptive Persistence Engine
-│   │   ├── security/                    # Policy engine, DLP, SSRF, honeytokens, HMAC tickets
-│   │   ├── security_evidence/sip.py     # Security Impact Proof snapshots
-│   │   └── worker/                      # ProtectedToolWorker + stdio worker process
-│   └── tests/                           # Deterministic & live-LLM verification suites
+│   │   ├── agents/                          # Provider pooling/streaming & AgentRuntime
+│   │   ├── api/                             # Modular FastAPI routers (routes, deps, tasks, gateway, workspace, observability)
+│   │   ├── data_minimization/mdc.py         # Intent-aware Minimum Disclosure Compiler
+│   │   ├── document_processing/             # Safe TXT/PDF/DOCX/PNG/JPEG extraction & OCR
+│   │   ├── gateway/service.py               # Central fail-closed SecurityGatewayService
+│   │   ├── integrations/mcp_server.py       # MCP tool integration routed via gateway
+│   │   ├── observability/tracing.py         # Secret-safe OpenTelemetry span collector
+│   │   ├── persistence/ape.py               # Adaptive Persistence Engine
+│   │   ├── security/                        # Policy engine, DLP, SSRF, target resolver, honeytokens, HMAC tickets
+│   │   ├── security_evidence/sip.py         # Security Impact Proof snapshots & verification
+│   │   └── worker/                          # ProtectedToolWorker + stdio worker process
+│   └── tests/                               # Deterministic & live-LLM verification suites (63 deterministic + 2 live_llm)
 ├── frontend/
-│   ├── src/components/                  # Header, Sidebar, SecurityColumn, RobotAssistant
-│   ├── src/workspace/                   # AIWorkspace & lazy observability views
-│   ├── src/hooks/useVoiceAssistant.ts   # Non-repeating chunked TTS & Web Speech STT
-│   └── e2e/workspace.spec.ts            # Playwright E2E + Axe WCAG AA accessibility tests
-├── docs/screenshots/                    # Real captured desktop, alert & mobile UI PNGs
+│   ├── .oxlintrc.json                       # Oxlint config (react/exhaustive-deps enforced)
+│   ├── src/components/                      # Header, Sidebar, SecurityColumn, SecurityDetailsDrawer, RobotAssistant
+│   ├── src/workspace/                       # AIWorkspace, securityEventState, & lazy observability views
+│   ├── src/hooks/useVoiceAssistant.ts       # Non-repeating chunked TTS & Web Speech STT
+│   └── e2e/workspace.spec.ts                # Playwright E2E + Axe WCAG 2.1 AA accessibility tests
+├── docs/screenshots/                        # Live captured desktop, alert, tasks, security, evidence & mobile PNGs
 ├── ARCHITECTURE.md
 ├── THREAT_MODEL.md
 ├── TESTING.md
@@ -163,13 +174,17 @@ cd "C:\Users\VISWAK K S\Desktop\live-security-guard\backend"
 # 2. Full backend suite including live Ollama gemma4:latest vision/PDF tests
 ..\.venv\Scripts\pytest.exe -v
 
-# 3. Backend Ruff lint + Frontend Oxlint + TypeScript build
-..\.venv\Scripts\ruff.exe check app tests --select E9,F,B --ignore B008
+# 3. Backend strict Ruff lint & format check (configured in backend/pyproject.toml, zero ignores)
+..\.venv\Scripts\ruff.exe check app tests
+..\.venv\Scripts\ruff.exe format --check app tests
+
+# 4. Frontend TypeScript, Oxlint & production build
 cd ..\frontend
+npx tsc -b
 npx oxlint src
 npm run build
 
-# 4. Playwright E2E + @axe-core/playwright WCAG 2.1 AA checks
+# 5. Playwright E2E + @axe-core/playwright WCAG 2.1 AA checks
 npm run test:e2e
 ```
 
