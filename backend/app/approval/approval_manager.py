@@ -2,11 +2,12 @@ import datetime
 import json
 import uuid
 
+from sqlalchemy.orm import Session
+
 from app.database.models import HumanApprovalModel
 from app.security.canonicalizer import compute_canonical_fingerprint
 from app.security.crypto import hmac_sign
 from app.security.schemas import ToolRequest
-from sqlalchemy.orm import Session
 
 
 class ApprovalManager:
@@ -92,7 +93,10 @@ class ApprovalManager:
 
         if approved:
             # Generate cryptographic HMAC-SHA256 signature binding the approval to the parameters
-            binding_str = f"{record.approval_id}|{record.action_fingerprint}|{record.target_resource}|{record.destination}|APPROVED"
+            binding_str = (
+                f"{record.approval_id}|{record.action_fingerprint}|"
+                f"{record.target_resource}|{record.destination}|APPROVED"
+            )
             record.signature = hmac_sign(binding_str)
 
         db.commit()

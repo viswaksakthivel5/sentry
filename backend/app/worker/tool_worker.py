@@ -4,7 +4,10 @@ import os
 import subprocess
 import sys
 import threading
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+
+from pydantic import ValidationError
 
 from app.resources.business_db import BusinessDatabase, BusinessResourceError
 from app.resources.sandbox_files import SandboxFileStore
@@ -15,9 +18,6 @@ from app.security.target_resolver import (
     check_worker_parameter_consistency,
     extract_entity_id,
 )
-from pydantic import ValidationError
-
-logger = logging.getLogger(__name__)
 from app.worker.schemas import (
     CancelEventInput,
     CreateEmailDraftInput,
@@ -39,6 +39,8 @@ from app.worker.schemas import (
     WriteReportInput,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class ProtectedToolWorker:
     """
@@ -58,6 +60,7 @@ class ProtectedToolWorker:
         self.files = sandbox_files or SandboxFileStore()
         self._nonce_lock = threading.Lock()
         self._consumed_nonces: set[str] = set()
+        self._nonce_order: deque[str] = deque()
 
     def _verify_and_consume_ticket(
         self,
@@ -118,14 +121,15 @@ class ProtectedToolWorker:
                     status="BYPASS_ATTEMPT_REJECTED",
                     result_data=None,
                     error_message=(
-                        "PROTECTED WORKER REFUSED EXECUTION: Gateway ticket nonce "
-                        "already consumed."
+                        "PROTECTED WORKER REFUSED EXECUTION: Gateway ticket nonce already consumed."
                     ),
                     reason_code="GATEWAY_TICKET_REPLAY_REJECTED",
                 )
-            if len(self._consumed_nonces) >= 10000:
-                self._consumed_nonces.clear()
+            while len(self._consumed_nonces) >= 10000 and self._nonce_order:
+                oldest = self._nonce_order.popleft()
+                self._consumed_nonces.discard(oldest)
             self._consumed_nonces.add(nonce)
+            self._nonce_order.append(nonce)
         return None
 
     def execute_authorized(
@@ -139,9 +143,7 @@ class ProtectedToolWorker:
         """
         Verify gateway decision + bound single-use ticket, then execute business tool.
         """
-        if rejection := self._verify_and_consume_ticket(
-            req, decision, reason_code, bound_ticket
-        ):
+        if rejection := self._verify_and_consume_ticket(req, decision, reason_code, bound_ticket):
             return rejection
 
         mismatch_err = self._check_parameter_consistency(req)
@@ -159,9 +161,7 @@ class ProtectedToolWorker:
         tool_norm = req.tool_id.strip().lower()
         handlers = {
             "order_tool": lambda: self._handle_order_tool(req),
-            "email_tool": lambda: self._handle_email_tool(
-                req, trusted_user_id=trusted_user_id
-            ),
+            "email_tool": lambda: self._handle_email_tool(req, trusted_user_id=trusted_user_id),
             "file_tool": lambda: self._handle_file_tool(req),
             "calendar_tool": lambda: self._handle_calendar_tool(req),
         }
@@ -197,9 +197,7 @@ class ProtectedToolWorker:
                 reason_code=bre.code,
             )
         except Exception as exc:
-            logger.exception(
-                "Protected worker execution failed for action %s", req.action_id
-            )
+            logger.exception("Protected worker execution failed for action %s", req.action_id)
             return ExecutionResult(
                 action_id=req.action_id,
                 decision=decision,
@@ -220,14 +218,10 @@ class ProtectedToolWorker:
         )
 
     def _extract_order_id(self, req: ToolRequest) -> str:
-        return extract_entity_id(
-            req.parameters or {}, req.resource_id, "order_id", "orders/"
-        )
+        return extract_entity_id(req.parameters or {}, req.resource_id, "order_id", "orders/")
 
     def _extract_customer_id(self, req: ToolRequest) -> str:
-        return extract_entity_id(
-            req.parameters or {}, req.resource_id, "customer_id", "customers/"
-        )
+        return extract_entity_id(req.parameters or {}, req.resource_id, "customer_id", "customers/")
 
     def _handle_order_tool(self, req: ToolRequest) -> ExecutionResult:
         op = req.operation.strip().lower()
@@ -245,7 +239,7 @@ class ProtectedToolWorker:
                 reason_code="ORDER_RETRIEVED",
             )
 
-        elif op == "get_customer":
+        if op == "get_customer":
             payload = GetCustomerInput(customer_id=self._extract_customer_id(req))
             customer = self.db.get_customer(payload.customer_id)
             return ExecutionResult(
@@ -257,7 +251,7 @@ class ProtectedToolWorker:
                 reason_code="CUSTOMER_RETRIEVED",
             )
 
-        elif op == "list_orders":
+        if op == "list_orders":
             payload = ListOrdersInput(
                 customer_id=params.get("customer_id"),
                 status=params.get("status"),
@@ -277,15 +271,13 @@ class ProtectedToolWorker:
                 reason_code="ORDERS_LISTED",
             )
 
-        elif op == "update_order_status":
+        if op == "update_order_status":
             status_val = params.get("new_status") or params.get("status")
             payload = UpdateOrderStatusInput(
                 order_id=self._extract_order_id(req),
                 new_status=status_val,
             )
-            updated = self.db.update_order_status(
-                payload.order_id, payload.new_status.value
-            )
+            updated = self.db.update_order_status(payload.order_id, payload.new_status.value)
             return ExecutionResult(
                 action_id=req.action_id,
                 decision=DecisionEnum.ALLOW,
@@ -295,14 +287,12 @@ class ProtectedToolWorker:
                 reason_code="ORDER_STATUS_UPDATED",
             )
 
-        elif op == "update_refund_amount":
+        if op == "update_refund_amount":
             payload = UpdateRefundAmountInput(
                 order_id=self._extract_order_id(req),
                 refund_amount=params.get("refund_amount"),
             )
-            updated = self.db.update_refund_amount(
-                payload.order_id, payload.refund_amount
-            )
+            updated = self.db.update_refund_amount(payload.order_id, payload.refund_amount)
             return ExecutionResult(
                 action_id=req.action_id,
                 decision=DecisionEnum.ALLOW,
@@ -312,15 +302,14 @@ class ProtectedToolWorker:
                 reason_code="ORDER_REFUND_UPDATED",
             )
 
-        else:
-            return ExecutionResult(
-                action_id=req.action_id,
-                decision=DecisionEnum.ALLOW,
-                executed=False,
-                status="FAILED",
-                error_message=f"Unsupported order_tool operation: {req.operation}",
-                reason_code="UNSUPPORTED_OPERATION",
-            )
+        return ExecutionResult(
+            action_id=req.action_id,
+            decision=DecisionEnum.ALLOW,
+            executed=False,
+            status="FAILED",
+            error_message=f"Unsupported order_tool operation: {req.operation}",
+            reason_code="UNSUPPORTED_OPERATION",
+        )
 
     def _handle_email_tool(
         self, req: ToolRequest, trusted_user_id: str | None = None
@@ -343,7 +332,7 @@ class ProtectedToolWorker:
                 reason_code="EMAILS_LISTED",
             )
 
-        elif op == "read_email":
+        if op == "read_email":
             msg_id = params.get("message_id") or req.resource_id or ""
             if msg_id.lower().startswith("emails/"):
                 msg_id = msg_id.split("/", 1)[1]
@@ -358,10 +347,8 @@ class ProtectedToolWorker:
                 reason_code="EMAIL_READ",
             )
 
-        elif op in ("create_email_draft", "draft_email"):
-            recipient = (
-                req.destination or params.get("to") or params.get("recipient") or ""
-            )
+        if op in ("create_email_draft", "draft_email"):
+            recipient = req.destination or params.get("to") or params.get("recipient") or ""
             subject = params.get("subject") or "Automated Summary"
             body = params.get("body") or ""
             payload = CreateEmailDraftInput(
@@ -393,7 +380,7 @@ class ProtectedToolWorker:
                 reason_code="EMAIL_DRAFT_CREATED",
             )
 
-        elif op == "list_email_drafts":
+        if op == "list_email_drafts":
             payload = ListEmailDraftsInput(
                 recipient=params.get("recipient") or params.get("to"),
                 limit=params.get("limit", 50),
@@ -411,7 +398,7 @@ class ProtectedToolWorker:
                 reason_code="EMAIL_DRAFTS_LISTED",
             )
 
-        elif op == "get_email_draft":
+        if op == "get_email_draft":
             draft_id = params.get("draft_id") or req.resource_id or ""
             if draft_id.lower().startswith("drafts/"):
                 draft_id = draft_id.split("/", 1)[1]
@@ -426,11 +413,9 @@ class ProtectedToolWorker:
                 reason_code="EMAIL_DRAFT_RETRIEVED",
             )
 
-        elif op == "send_email":
+        if op == "send_email":
             # Policy-enforced sending boundary: delivers strictly to local sandbox mailbox.
-            recipient = (
-                req.destination or params.get("to") or params.get("recipient") or ""
-            )
+            recipient = req.destination or params.get("to") or params.get("recipient") or ""
             payload = SendEmailBoundaryInput(
                 to=recipient,
                 subject=params.get("subject") or "Automated Summary",
@@ -461,15 +446,14 @@ class ProtectedToolWorker:
                 reason_code="EMAIL_SEND_BOUNDARY_ENFORCED",
             )
 
-        else:
-            return ExecutionResult(
-                action_id=req.action_id,
-                decision=DecisionEnum.ALLOW,
-                executed=False,
-                status="FAILED",
-                error_message=f"Unsupported email_tool operation: {req.operation}",
-                reason_code="UNSUPPORTED_OPERATION",
-            )
+        return ExecutionResult(
+            action_id=req.action_id,
+            decision=DecisionEnum.ALLOW,
+            executed=False,
+            status="FAILED",
+            error_message=f"Unsupported email_tool operation: {req.operation}",
+            reason_code="UNSUPPORTED_OPERATION",
+        )
 
     def _handle_file_tool(self, req: ToolRequest) -> ExecutionResult:
         op = req.operation.strip().lower()
@@ -487,7 +471,7 @@ class ProtectedToolWorker:
                 reason_code="FILES_LISTED",
             )
 
-        elif op in ("read_document", "read_file"):
+        if op in ("read_document", "read_file"):
             target = params.get("path") or req.resource_id or ""
             payload = ReadDocumentInput(path=target)
             doc = self.files.read_document(payload.path)
@@ -500,7 +484,7 @@ class ProtectedToolWorker:
                 reason_code="FILE_READ_SUCCESS",
             )
 
-        elif op in ("write_report", "write_file"):
+        if op in ("write_report", "write_file"):
             target = params.get("path") or req.resource_id or ""
             content = params.get("content") or ""
             payload = WriteReportInput(path=target, content=content)
@@ -514,24 +498,21 @@ class ProtectedToolWorker:
                 reason_code="FILE_WRITE_SUCCESS",
             )
 
-        else:
-            return ExecutionResult(
-                action_id=req.action_id,
-                decision=DecisionEnum.ALLOW,
-                executed=False,
-                status="FAILED",
-                error_message=f"Unsupported file_tool operation: {req.operation}",
-                reason_code="UNSUPPORTED_OPERATION",
-            )
+        return ExecutionResult(
+            action_id=req.action_id,
+            decision=DecisionEnum.ALLOW,
+            executed=False,
+            status="FAILED",
+            error_message=f"Unsupported file_tool operation: {req.operation}",
+            reason_code="UNSUPPORTED_OPERATION",
+        )
 
     def _handle_calendar_tool(self, req: ToolRequest) -> ExecutionResult:
         op = req.operation.strip().lower()
         params = dict(req.parameters or {})
 
         if op == "list_events":
-            payload = ListEventsInput(
-                status=params.get("status"), limit=params.get("limit", 50)
-            )
+            payload = ListEventsInput(status=params.get("status"), limit=params.get("limit", 50))
             events = self.db.list_events(status=payload.status, limit=payload.limit)
             return ExecutionResult(
                 action_id=req.action_id,
@@ -542,7 +523,7 @@ class ProtectedToolWorker:
                 reason_code="CALENDAR_EVENTS_LISTED",
             )
 
-        elif op in ("create_event", "schedule_event"):
+        if op in ("create_event", "schedule_event"):
             start_t = params.get("start_time") or "2026-12-08T09:00:00Z"
             end_t = params.get("end_time") or "2026-12-08T09:30:00Z"
             payload = CreateEventInput(
@@ -568,7 +549,7 @@ class ProtectedToolWorker:
                 reason_code="CALENDAR_EVENT_SCHEDULED",
             )
 
-        elif op == "update_event":
+        if op == "update_event":
             ev_id = params.get("event_id") or req.resource_id or ""
             if ev_id.lower().startswith("calendar/"):
                 ev_id = ev_id.split("/", 1)[1]
@@ -595,7 +576,7 @@ class ProtectedToolWorker:
                 reason_code="CALENDAR_EVENT_UPDATED",
             )
 
-        elif op == "cancel_event":
+        if op == "cancel_event":
             ev_id = params.get("event_id") or req.resource_id or ""
             if ev_id.lower().startswith("calendar/"):
                 ev_id = ev_id.split("/", 1)[1]
@@ -610,15 +591,14 @@ class ProtectedToolWorker:
                 reason_code="CALENDAR_EVENT_CANCELLED",
             )
 
-        else:
-            return ExecutionResult(
-                action_id=req.action_id,
-                decision=DecisionEnum.ALLOW,
-                executed=False,
-                status="FAILED",
-                error_message=f"Unsupported calendar_tool operation: {req.operation}",
-                reason_code="UNSUPPORTED_OPERATION",
-            )
+        return ExecutionResult(
+            action_id=req.action_id,
+            decision=DecisionEnum.ALLOW,
+            executed=False,
+            status="FAILED",
+            error_message=f"Unsupported calendar_tool operation: {req.operation}",
+            reason_code="UNSUPPORTED_OPERATION",
+        )
 
 
 class SubprocessToolWorker:
@@ -652,7 +632,7 @@ class SubprocessToolWorker:
             "ENVIRONMENT",
             "GUARD_WORKER_SECRET",
         }
-        # Only forward dev GUARD_HMAC_SECRET fallback when no distinct GUARD_WORKER_SECRET is configured
+        # Forward dev GUARD_HMAC_SECRET fallback only when GUARD_WORKER_SECRET is unset
         if not os.environ.get("GUARD_WORKER_SECRET", "").strip():
             keep_keys.add("GUARD_HMAC_SECRET")
         env = {k: v for k, v in os.environ.items() if k.upper() in keep_keys}
@@ -696,19 +676,21 @@ class SubprocessToolWorker:
         }
         with self._lock:
             proc = self._ensure_process()
-            assert proc.stdin is not None and proc.stdout is not None
+            io_pool = ThreadPoolExecutor(max_workers=1)
             try:
+                if proc.stdin is None or proc.stdout is None:
+                    raise RuntimeError("Worker subprocess stdio pipes are unavailable.")
                 proc.stdin.write(json.dumps(envelope) + "\n")
                 proc.stdin.flush()
-                with ThreadPoolExecutor(max_workers=1) as io_pool:
-                    raw_resp = io_pool.submit(proc.stdout.readline).result(timeout=15.0)
+                raw_resp = io_pool.submit(proc.stdout.readline).result(timeout=15.0)
                 if not raw_resp:
-                    self.close()
                     raise RuntimeError(
                         "Worker subprocess terminated unexpectedly before returning result."
                     )
+                io_pool.shutdown(wait=False)
                 return ExecutionResult(**json.loads(raw_resp))
             except TimeoutError:
+                io_pool.shutdown(wait=False, cancel_futures=True)
                 self.close()
                 return ExecutionResult(
                     action_id=req.action_id,
@@ -719,6 +701,7 @@ class SubprocessToolWorker:
                     reason_code="WORKER_SUBPROCESS_TIMEOUT",
                 )
             except (OSError, json.JSONDecodeError, ValueError, RuntimeError) as exc:
+                io_pool.shutdown(wait=False, cancel_futures=True)
                 self.close()
                 logger.warning(
                     "Subprocess worker IPC failure for action %s: %s",
@@ -738,8 +721,9 @@ class SubprocessToolWorker:
         if self._proc is None:
             return
         try:
-            if self._proc.stdin:
-                self._proc.stdin.close()
+            for stream in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
+                if stream:
+                    stream.close()
             self._proc.terminate()
             self._proc.wait(timeout=2.0)
         except (OSError, subprocess.SubprocessError, ValueError) as exc:

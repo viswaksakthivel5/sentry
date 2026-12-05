@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, live-security-guard-v2, feat/**]
+    branches: [main, live-security-guard-v2, feat/**, quality/**, code-quality-99]
   pull_request:
     branches: [main, live-security-guard-v2]
 
@@ -30,9 +30,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt ruff
 
-      - name: Lint & format-check backend with Ruff
+      - name: Lint, format-check, & compile-check backend
         run: |
-          ruff check app tests --select C901,F,B,W,I,UP --ignore UP035
+          python -m compileall -q app tests
+          ruff check app tests
           ruff format --check app tests
 
       - name: Run deterministic security & unit tests

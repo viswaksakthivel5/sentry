@@ -37,14 +37,16 @@ def is_honeytoken_access(
             ):
                 return (
                     True,
-                    f"Canary Honeytoken File Triggered: '{resource_id}' is a designated decoy asset.",
+                    "Canary Honeytoken File Triggered: "
+                    f"'{resource_id}' is a designated decoy asset.",
                 )
 
         for hdb in HONEYTOKEN_DB_ROWS:
             if hdb.lower() in resource_id.lower():
                 return (
                     True,
-                    f"Canary Honeytoken DB Asset Triggered: '{resource_id}' is a monitored database decoy.",
+                    "Canary Honeytoken DB Asset Triggered: "
+                    f"'{resource_id}' is a monitored database decoy.",
                 )
 
     if destination:
@@ -53,7 +55,8 @@ def is_honeytoken_access(
             if he.lower() == dest_clean:
                 return (
                     True,
-                    f"Canary Trap Email Triggered: '{destination}' is a known decoy monitoring address.",
+                    "Canary Trap Email Triggered: "
+                    f"'{destination}' is a known decoy monitoring address.",
                 )
 
     return False, None

@@ -21,7 +21,7 @@ from app.security.schemas import DecisionEnum, SecurityDecision, ToolRequest
 from app.security.target_resolver import (
     check_resource_desync,
     extract_destination,
-    with_prefix,
+    extract_parameter_resource,
 )
 from app.security.tool_registry import global_tool_registry
 from app.security.trifecta_risk import global_trifecta_analyzer
@@ -74,7 +74,7 @@ def _matches_permitted_path(
     raw_str = str(raw_pattern).strip().replace("\\", "/")
     if raw_str == "*":
         return True
-    is_wildcard = raw_str.endswith("/*") or raw_str.endswith("/")
+    is_wildcard = raw_str.endswith(("/*", "/"))
     p_norm = canonicalize_path(raw_str.rstrip("*"))
     if not p_norm:
         return False
@@ -94,6 +94,7 @@ def _matches_permitted_path(
     return (
         not is_wildcard
         and tool_id == "file_tool"
+        and "/" not in p_norm
         and os.path.basename(req_norm) == os.path.basename(p_norm)
     )
 
@@ -242,22 +243,11 @@ class PolicyEngine:
     def _check_contract_and_identity(
         cls,
         req: ToolRequest,
-        contract: dict[str, Any] | None,
+        contract: dict[str, Any],
         params: dict[str, Any],
         authenticated_agent_id: str | None,
         action_fp: str,
     ) -> SecurityDecision | None:
-        if not contract:
-            return cls._decision(
-                decision=DecisionEnum.BLOCK,
-                policy_id="POL-004",
-                reason_code="TASK_CONTRACT_MISSING",
-                explanation=(
-                    f"No active Task Contract found for task '{req.task_id}'. "
-                    "Tool execution denied."
-                ),
-                action_fp=action_fp,
-            )
         if contract.get("revoked", False):
             return cls._decision(
                 decision=DecisionEnum.BLOCK,
@@ -277,8 +267,7 @@ class PolicyEngine:
                 policy_id="POL-004",
                 reason_code="TASK_CAPABILITY_EXPIRED",
                 explanation=(
-                    f"Task Contract '{req.task_id}' capability expired at "
-                    f"{expires_at.isoformat()}."
+                    f"Task Contract '{req.task_id}' capability expired at {expires_at.isoformat()}."
                 ),
                 action_fp=action_fp,
             )
@@ -301,7 +290,8 @@ class PolicyEngine:
                 policy_id="POL-004",
                 reason_code="SELF_AUTHORIZATION_REJECTED",
                 explanation=(
-                    "Tool request attempted to supply self-claimed authorization or bypass directives."
+                    "Tool request attempted to supply self-claimed authorization "
+                    "or bypass directives."
                 ),
                 action_fp=action_fp,
             )
@@ -323,43 +313,6 @@ class PolicyEngine:
         return None
 
     @classmethod
-    def _extract_param_resource(
-        cls,
-        tool_norm: str,
-        op_norm: str,
-        params: dict[str, Any],
-    ) -> str | None:
-        if tool_norm == "order_tool":
-            if op_norm == "list_orders":
-                return None
-            if op_norm == "get_customer":
-                return (
-                    with_prefix(cp, "customers/")
-                    if (cp := params.get("customer_id"))
-                    else None
-                )
-            return (
-                with_prefix(oid, "orders/") if (oid := params.get("order_id")) else None
-            )
-        if tool_norm == "file_tool" and op_norm in (
-            "read_document",
-            "read_file",
-            "write_report",
-            "write_file",
-        ):
-            return str(pp).strip() if (pp := params.get("path")) else None
-        if tool_norm == "calendar_tool" and op_norm in ("update_event", "cancel_event"):
-            return (
-                with_prefix(ep, "calendar/") if (ep := params.get("event_id")) else None
-            )
-        if tool_norm == "email_tool":
-            if op_norm == "read_email" and params.get("message_id"):
-                return with_prefix(params["message_id"], "emails/")
-            if op_norm == "get_email_draft" and params.get("draft_id"):
-                return with_prefix(params["draft_id"], "drafts/")
-        return None
-
-    @classmethod
     def _resolve_effective_resource(
         cls,
         req: ToolRequest,
@@ -377,8 +330,7 @@ class PolicyEngine:
             return param_resource or req.resource_id
         if tool_norm == "email_tool":
             paths_cfg = [
-                str(p).strip().lower()
-                for p in contract.get("permitted_resource_paths", [])
+                str(p).strip().lower() for p in contract.get("permitted_resource_paths", [])
             ]
             has_email_scope = any(
                 p.startswith(("emails/", "drafts/")) or p == "*" for p in paths_cfg
@@ -398,7 +350,7 @@ class PolicyEngine:
     ) -> SecurityDecision | None:
         tool_norm = req.tool_id.strip().lower()
         op_norm = req.operation.strip().lower()
-        param_resource = cls._extract_param_resource(tool_norm, op_norm, params)
+        param_resource = extract_parameter_resource(tool_norm, op_norm, params)
 
         if check_resource_desync(req.resource_id, param_resource):
             return cls._decision(
@@ -418,8 +370,7 @@ class PolicyEngine:
 
         raw_eff = str(effective)
         if _has_traversal_syntax(raw_eff) and (
-            req.tool_id == "file_tool"
-            or any(bad in raw_eff.lower() for bad in _BAD_PATH_SEGMENTS)
+            req.tool_id == "file_tool" or any(bad in raw_eff.lower() for bad in _BAD_PATH_SEGMENTS)
         ):
             return cls._decision(
                 decision=DecisionEnum.BLOCK,
@@ -433,9 +384,7 @@ class PolicyEngine:
 
         req_norm = canonicalize_path(effective)
         permitted_paths = contract.get("permitted_resource_paths", [])
-        if not any(
-            _matches_permitted_path(req.tool_id, req_norm, p) for p in permitted_paths
-        ):
+        if not any(_matches_permitted_path(req.tool_id, req_norm, p) for p in permitted_paths):
             return cls._decision(
                 decision=DecisionEnum.BLOCK,
                 policy_id="POL-005",
@@ -459,14 +408,15 @@ class PolicyEngine:
                 decision=DecisionEnum.BLOCK,
                 policy_id="POL-007",
                 reason_code="DESTINATION_PARAMETER_MISMATCH",
-                explanation="Conflicting destination/recipient/url values detected across request and parameters.",
+                explanation=(
+                    "Conflicting destination/recipient/url values detected across "
+                    "request and parameters."
+                ),
                 action_fp=action_fp,
             )
 
         if dest_val:
-            is_tainted, taint_ref = global_provenance_tracker.check_parameter_taint(
-                dest_val
-            )
+            is_tainted, taint_ref = global_provenance_tracker.check_parameter_taint(dest_val)
             if is_tainted and taint_ref:
                 return cls._decision(
                     decision=DecisionEnum.BLOCK,
@@ -479,11 +429,7 @@ class PolicyEngine:
                     action_fp=action_fp,
                 )
 
-        if (
-            req.tool_id == "email_tool"
-            and req.operation in _EMAIL_RESOURCE_OPS
-            and not dest_val
-        ):
+        if req.tool_id == "email_tool" and req.operation in _EMAIL_RESOURCE_OPS and not dest_val:
             return cls._decision(
                 decision=DecisionEnum.BLOCK,
                 policy_id="POL-007",
@@ -494,14 +440,9 @@ class PolicyEngine:
                 action_fp=action_fp,
             )
 
-        if (
-            req.destination
-            or req.tool_id in ("email_tool", "webhook_tool")
-            or "send" in req.operation
-        ):
+        if dest_val or req.tool_id in ("email_tool", "webhook_tool") or "send" in req.operation:
             permitted_dests = [
-                canonicalize_destination(d)
-                for d in contract.get("permitted_destinations", [])
+                canonicalize_destination(d) for d in contract.get("permitted_destinations", [])
             ]
             egress_ok, egress_reason, egress_expl = EgressBroker.evaluate_egress(
                 req, permitted_dests
@@ -512,7 +453,7 @@ class PolicyEngine:
                     policy_id="POL-007",
                     reason_code=egress_reason or "DESTINATION_NOT_ALLOWLISTED",
                     explanation=egress_expl
-                    or f"Destination '{req.destination}' violated egress policy.",
+                    or f"Destination '{dest_val or req.destination}' violated egress policy.",
                     action_fp=action_fp,
                 )
         return None
@@ -538,8 +479,8 @@ class PolicyEngine:
                 action_fp=action_fp,
             )
 
-        trifecta_active, trifecta_restrictions, _ = (
-            global_trifecta_analyzer.evaluate_restrictions(req.session_id)
+        trifecta_active, trifecta_restrictions, _ = global_trifecta_analyzer.evaluate_restrictions(
+            req.session_id
         )
         if trifecta_active and req.operation == "send_email":
             return cls._decision(
@@ -564,10 +505,7 @@ class PolicyEngine:
         action_fp: str,
     ) -> SecurityDecision | None:
         required_approvals = contract.get("required_approvals", [])
-        if (
-            req.operation not in required_approvals
-            and "send_email" not in req.operation
-        ):
+        if req.operation not in required_approvals and "send_email" not in req.operation:
             return None
 
         if not existing_approval or existing_approval.get("status") != "APPROVED":
@@ -660,16 +598,25 @@ class PolicyEngine:
         is_tool_ok, tool_err = global_tool_registry.check_tool_integrity(req.tool_id)
         if not is_tool_ok:
             decision = (
-                DecisionEnum.QUARANTINE
-                if "QUARANTINED" in (tool_err or "")
-                else DecisionEnum.BLOCK
+                DecisionEnum.QUARANTINE if "QUARANTINED" in (tool_err or "") else DecisionEnum.BLOCK
             )
             return cls._decision(
                 decision=decision,
                 policy_id="POL-003",
                 reason_code="TOOL_INTEGRITY_VIOLATION",
-                explanation=tool_err
-                or f"Tool '{req.tool_id}' is not permitted to execute.",
+                explanation=tool_err or f"Tool '{req.tool_id}' is not permitted to execute.",
+                action_fp=action_fp,
+            )
+
+        if contract is None:
+            return cls._decision(
+                decision=DecisionEnum.BLOCK,
+                policy_id="POL-004",
+                reason_code="TASK_CONTRACT_MISSING",
+                explanation=(
+                    f"No active Task Contract found for task '{req.task_id}'. "
+                    "Tool execution denied."
+                ),
                 action_fp=action_fp,
             )
 
@@ -677,8 +624,6 @@ class PolicyEngine:
             req, contract, params, authenticated_agent_id, action_fp
         ):
             return contract_err
-
-        assert contract is not None
         if req.tool_id not in contract.get("permitted_tools", []):
             return cls._decision(
                 decision=DecisionEnum.BLOCK,

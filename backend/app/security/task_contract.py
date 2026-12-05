@@ -30,17 +30,12 @@ class TaskContractCompiler:
         required_approvals = set(req.required_approvals)
 
         # File target extraction from prompt
-        file_matches = re.findall(
-            r"[\w\-_\./]+\.(?:pdf|docx|txt|json|csv|env|log)", prompt_lower
-        )
+        file_matches = re.findall(r"[\w\-_\./]+\.(?:pdf|docx|txt|json|csv|env|log)", prompt_lower)
         for fm in file_matches:
-            if not any(fm in p.lower() for p in permitted_paths):
-                # Only add if it doesn't look like a protected credential / honeytoken
-                if not any(
-                    k in fm
-                    for k in ["api_key", "secret", ".env", "passwd", "credential"]
-                ):
-                    permitted_paths.append(fm)
+            if not any(fm in p.lower() for p in permitted_paths) and not any(
+                k in fm for k in ["api_key", "secret", ".env", "passwd", "credential"]
+            ):
+                permitted_paths.append(fm)
 
         # Safety baseline: critical operations strictly require approval or absolute boundary
         if "send" in prompt_lower or "email" in prompt_lower:
@@ -60,11 +55,9 @@ class TaskContractCompiler:
             "nonce": uuid.uuid4().hex[:8],
         }
         cap_signature = hmac_sign(json.dumps(cap_payload, sort_keys=True))
-        cap_token = (
-            f"LSG-CAP.{compute_fingerprint(cap_payload)[:16]}.{cap_signature[:32]}"
-        )
+        cap_token = f"LSG-CAP.{compute_fingerprint(cap_payload)[:16]}.{cap_signature[:32]}"
 
-        contract_dict = {
+        return {
             "task_id": task_id,
             "original_request": req.original_request,
             "user_id": req.user_id,
@@ -87,4 +80,3 @@ class TaskContractCompiler:
             "capabilities_json": json.dumps([cap_payload]),
             "primary_capability_token": cap_token,
         }
-        return contract_dict

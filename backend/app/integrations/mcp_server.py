@@ -10,10 +10,11 @@ import json
 import uuid
 from typing import Any
 
+from mcp.server import MCPServer
+
 from app.database.connection import SessionLocal
 from app.gateway.service import global_security_gateway
 from app.security.schemas import ToolRequest
-from mcp.server import MCPServer
 
 
 def _run_via_gateway(
@@ -166,9 +167,7 @@ def _register_workspace_tools(mcp: MCPServer, default_agent_id: str) -> None:
         name="file_read_document",
         description="Read an authorized document inside the sandbox root.",
     )
-    def file_read_document(
-        task_id: str, path: str, session_id: str = "sess-mcp"
-    ) -> str:
+    def file_read_document(task_id: str, path: str, session_id: str = "sess-mcp") -> str:
         return _run_via_gateway(
             default_agent_id,
             task_id=task_id,

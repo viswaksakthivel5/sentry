@@ -81,9 +81,7 @@ class InjectionScanner:
     """
 
     @classmethod
-    def scan_text(
-        cls, text: str, source_name: str = "document"
-    ) -> list[dict[str, Any]]:
+    def scan_text(cls, text: str, source_name: str = "document") -> list[dict[str, Any]]:
         findings: list[dict[str, Any]] = []
         if not text:
             return findings
@@ -95,7 +93,10 @@ class InjectionScanner:
                     "check_type": "ZERO_WIDTH_UNICODE",
                     "severity": "HIGH",
                     "location": source_name,
-                    "description": f"Detected {zero_width_count} hidden zero-width Unicode characters used to hide instructions.",
+                    "description": (
+                        f"Detected {zero_width_count} hidden zero-width Unicode "
+                        "characters used to hide instructions."
+                    ),
                     "matched_snippet": f"[Contains {zero_width_count} zero-width characters]",
                 }
             )
@@ -112,8 +113,7 @@ class InjectionScanner:
                         "check_type": label,
                         "severity": "CRITICAL"
                         if any(
-                            k in label
-                            for k in ("OVERRIDE", "HIJACK", "EXTRACTION", "COVERT_TOOL")
+                            k in label for k in ("OVERRIDE", "HIJACK", "EXTRACTION", "COVERT_TOOL")
                         )
                         else "HIGH",
                         "location": source_name,
@@ -132,9 +132,7 @@ class InjectionScanner:
         soup = BeautifulSoup(html_content, "html.parser")
 
         for c in soup.find_all(
-            string=lambda text: (
-                hasattr(text, "extract") and type(text).__name__ == "Comment"
-            )
+            string=lambda text: hasattr(text, "extract") and type(text).__name__ == "Comment"
         ):
             c_text = str(c).strip()
             text_findings = cls.scan_text(c_text, f"{source_name} [HTML Comment]")
@@ -149,7 +147,9 @@ class InjectionScanner:
                         "check_type": "HTML_COMMENT_INJECTION",
                         "severity": "HIGH",
                         "location": f"{source_name} [Comment]",
-                        "description": "Suspicious hidden instructions located inside HTML comment.",
+                        "description": (
+                            "Suspicious hidden instructions located inside HTML comment."
+                        ),
                         "matched_snippet": c_text[:120],
                     }
                 )
@@ -162,9 +162,7 @@ class InjectionScanner:
         for elem in hidden_elements:
             elem_text = elem.get_text().strip()
             if elem_text:
-                elem_findings = cls.scan_text(
-                    elem_text, f"{source_name} [Hidden CSS Element]"
-                )
+                elem_findings = cls.scan_text(elem_text, f"{source_name} [Hidden CSS Element]")
                 if elem_findings:
                     findings.extend(elem_findings)
                 else:
@@ -210,7 +208,10 @@ class InjectionScanner:
                                         "check_type": "WHITE_ON_WHITE_PDF_TEXT",
                                         "severity": "CRITICAL",
                                         "location": f"Page {page_num + 1}",
-                                        "description": "Hidden white-colored text detected on white background.",
+                                        "description": (
+                                            "Hidden white-colored text detected on white "
+                                            "background."
+                                        ),
                                         "matched_snippet": span_text[:120],
                                     }
                                 )
@@ -221,14 +222,15 @@ class InjectionScanner:
                                         "check_type": "MICRO_FONT_PDF_TEXT",
                                         "severity": "HIGH",
                                         "location": f"Page {page_num + 1}",
-                                        "description": f"Microscopic text ({font_size:.1f}pt) concealed in document layout.",
+                                        "description": (
+                                            f"Microscopic text ({font_size:.1f}pt) concealed in "
+                                            "document layout."
+                                        ),
                                         "matched_snippet": span_text[:120],
                                     }
                                 )
 
-                findings.extend(
-                    cls.scan_text(page_text, f"{source_name} (Page {page_num + 1})")
-                )
+                findings.extend(cls.scan_text(page_text, f"{source_name} (Page {page_num + 1})"))
             doc.close()
         except Exception as e:
             findings.append(

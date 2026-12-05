@@ -1,10 +1,13 @@
 import hashlib
 import json
+import logging
 import os
 import re
 import unicodedata
 import urllib.parse
 from typing import Any
+
+_logger = logging.getLogger(__name__)
 
 
 def normalize_unicode(text: str) -> str:
@@ -81,7 +84,7 @@ def canonicalize_destination(dest: str) -> str:
     clean = normalize_unicode(dest).strip()
     if "@" in clean and not clean.startswith(("http://", "https://")):
         return canonicalize_email(clean)
-    elif clean.startswith(("http://", "https://")):
+    if clean.startswith(("http://", "https://")):
         return canonicalize_url(clean)
     return clean.lower()
 
@@ -94,9 +97,9 @@ def canonicalize_parameters(params: Any) -> Any:
             val = params[k]
             canon[str(k).lower().strip()] = canonicalize_parameters(val)
         return canon
-    elif isinstance(params, (list, tuple)):
+    if isinstance(params, (list, tuple)):
         return [canonicalize_parameters(x) for x in params]
-    elif isinstance(params, str):
+    if isinstance(params, str):
         return normalize_unicode(params)
     return params
 
@@ -123,3 +126,14 @@ def compute_canonical_fingerprint(
     }
     dumped = json.dumps(canonical_payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(dumped.encode("utf-8")).hexdigest()
+
+
+def safe_json_loads(raw: str | None, default: Any) -> Any:
+    """Safely deserialize JSON text, logging malformed payloads and returning default."""
+    if not raw:
+        return default() if callable(default) else default
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        _logger.warning("Malformed JSON encountered in serialized field; using default")
+        return default() if callable(default) else default

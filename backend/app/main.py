@@ -4,15 +4,16 @@ import os
 import threading
 from contextlib import asynccontextmanager
 
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
 from app.agents.provider import warm_up_ollama
 from app.api.routes import router as api_router
 from app.database.connection import SessionLocal, init_db
 from app.database.models import TaskContractModel, ToolRegistryModel
 from app.security.crypto import sha256_hash
 from app.security.tool_registry import DEFAULT_REGISTERED_TOOLS
-from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 
 def utc_now() -> datetime.datetime:
@@ -36,11 +37,7 @@ async def lifespan(app: FastAPI):
         # Seed or update default tools in registry
         for tid, meta in DEFAULT_REGISTERED_TOOLS.items():
             manifest_hash = sha256_hash(json.dumps(meta["manifest"], sort_keys=True))
-            existing = (
-                db.query(ToolRegistryModel)
-                .filter(ToolRegistryModel.tool_id == tid)
-                .first()
-            )
+            existing = db.query(ToolRegistryModel).filter(ToolRegistryModel.tool_id == tid).first()
             if not existing:
                 db.add(
                     ToolRegistryModel(
@@ -71,12 +68,14 @@ async def lifespan(app: FastAPI):
             db.add(
                 TaskContractModel(
                     task_id="task_support_ord1024",
-                    original_request="Check delivery status for order ORD-1024, read q4_delivery_summary.txt, and prepare a customer draft email for alice.vance@example.invalid (refunds and status changes are NOT authorized).",
+                    original_request=(
+                        "Check delivery status for order ORD-1024, read q4_delivery_summary.txt, "
+                        "and prepare a customer draft email for alice.vance@example.invalid "
+                        "(refunds and status changes are NOT authorized)."
+                    ),
                     user_id="alice_ops",
                     agent_id="assistant_alpha",
-                    permitted_tools=json.dumps(
-                        ["order_tool", "email_tool", "file_tool"]
-                    ),
+                    permitted_tools=json.dumps(["order_tool", "email_tool", "file_tool"]),
                     permitted_operations=json.dumps(
                         [
                             "get_order",
@@ -169,7 +168,8 @@ async def security_headers_middleware(request: Request, call_next):
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+            "img-src 'self' data: blob:; connect-src 'self'; "
+            "frame-ancestors 'none'; base-uri 'self'",
         )
     return response
 
@@ -188,13 +188,9 @@ def health_check():
 
 
 # Mount frontend production build if available
-frontend_dist = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "../../../frontend/dist")
-)
+frontend_dist = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../frontend/dist"))
 if not os.path.exists(frontend_dist):
-    frontend_dist = os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "../../frontend/dist")
-    )
+    frontend_dist = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../frontend/dist"))
 
 if os.path.exists(frontend_dist):
     app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="static")

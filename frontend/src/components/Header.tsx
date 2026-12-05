@@ -128,7 +128,7 @@ export const Header: React.FC<HeaderProps> = memo(({
         >
           <Bell className="w-4 h-4" aria-hidden="true" />
           {notificationsCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#FF304C] text-[10px] font-bold text-white flex items-center justify-center shadow-[0_0_10px_rgba(255,48,76,0.75)]">
+            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#B91C36] text-[10px] font-bold text-white flex items-center justify-center shadow-[0_0_10px_rgba(255,48,76,0.75)]">
               {notificationsCount > 9 ? '9+' : notificationsCount}
             </span>
           )}

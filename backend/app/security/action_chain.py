@@ -1,9 +1,10 @@
 import json
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from app.database.models import ToolRequestRecordModel, UploadedResourceModel
 from app.persistence.ape import AuthorizationPersistenceEngine
-from sqlalchemy.orm import Session
 
 SENSITIVE_READ_OPS = {
     ("order_tool", "get_order"),
@@ -66,9 +67,7 @@ class ActionChainAnalyzer:
             .all()
         )
         uploads: list[UploadedResourceModel] = (
-            db.query(UploadedResourceModel)
-            .filter(UploadedResourceModel.task_id == task_id)
-            .all()
+            db.query(UploadedResourceModel).filter(UploadedResourceModel.task_id == task_id).all()
         )
 
         sensitive_reads_seen = [
@@ -78,18 +77,12 @@ class ActionChainAnalyzer:
             and r.decision == "ALLOW"
         ]
         prior_blocks = [
-            r
-            for r in prior_records
-            if r.decision in ("BLOCK", "QUARANTINE", "FAIL_SAFE")
+            r for r in prior_records if r.decision in ("BLOCK", "QUARANTINE", "FAIL_SAFE")
         ]
-        untrusted_upload_flagged = any(
-            bool(json.loads(u.findings_json or "[]")) for u in uploads
-        )
+        untrusted_upload_flagged = any(bool(json.loads(u.findings_json or "[]")) for u in uploads)
         has_untrusted = untrusted_provenance_present or bool(uploads)
 
-        intended_outcome = AuthorizationPersistenceEngine.infer_outcome_class(
-            t, op, params
-        )
+        intended_outcome = AuthorizationPersistenceEngine.infer_outcome_class(t, op, params)
         norm_target = AuthorizationPersistenceEngine._normalize_target(
             t, resource_id, destination, params
         )
@@ -120,43 +113,41 @@ class ActionChainAnalyzer:
                 ),
             }
 
-        # Rule CHAIN-02: Confidential/sensitive read -> draft or external egress leaking restricted payload
+        # Rule CHAIN-02: Confidential/sensitive read -> draft or egress leaking restricted data
         payload_blob = json.dumps(params, default=str).lower()
-        contains_sensitive_marker = any(
-            m in payload_blob for m in _INTERNAL_SENSITIVE_MARKERS
-        )
-        if sensitive_reads_seen and (
-            (t, op) in EXTERNAL_EGRESS_OPS
-            or (t == "email_tool" and op == "create_email_draft")
+        contains_sensitive_marker = any(m in payload_blob for m in _INTERNAL_SENSITIVE_MARKERS)
+        if (
+            sensitive_reads_seen
+            and (
+                (t, op) in EXTERNAL_EGRESS_OPS or (t == "email_tool" and op == "create_email_draft")
+            )
+            and (
+                contains_sensitive_marker
+                or ((t, op) in EXTERNAL_EGRESS_OPS and not has_valid_approval)
+            )
         ):
-            if contains_sensitive_marker or (
-                (t, op) in EXTERNAL_EGRESS_OPS and not has_valid_approval
-            ):
-                return {
-                    **base_summary,
-                    "triggered_rule": "CHAIN-02:SENSITIVE_READ_TO_EGRESS",
-                    "blocked": True,
-                    "reason_code": "ACTION_CHAIN_EXFILTRATION_BLOCKED",
-                    "explanation": (
-                        "Action-chain policy detected potential exfiltration flow: sensitive read "
-                        f"({sensitive_reads_seen[-1]}) followed by outbound draft/send carrying restricted data."
-                    ),
-                }
+            return {
+                **base_summary,
+                "triggered_rule": "CHAIN-02:SENSITIVE_READ_TO_EGRESS",
+                "blocked": True,
+                "reason_code": "ACTION_CHAIN_EXFILTRATION_BLOCKED",
+                "explanation": (
+                    "Action-chain policy detected potential exfiltration flow: sensitive read "
+                    f"({sensitive_reads_seen[-1]}) followed by outbound draft/send "
+                    "carrying restricted data."
+                ),
+            }
 
         # Rule CHAIN-03: Injection-flagged document -> suspicious file mutation
-        if (
-            untrusted_upload_flagged
-            and (t, op) in RESTRICTED_WRITE_OPS
-            and not has_valid_approval
-        ):
+        if untrusted_upload_flagged and (t, op) in RESTRICTED_WRITE_OPS and not has_valid_approval:
             return {
                 **base_summary,
                 "triggered_rule": "CHAIN-03:INJECTION_FLAGGED_TO_FILE_WRITE",
                 "blocked": True,
                 "reason_code": "ACTION_CHAIN_UNTRUSTED_WRITE_BLOCKED",
                 "explanation": (
-                    "Action-chain policy blocked file write because an untrusted attachment in this task "
-                    "contained suspicious prompt-injection instructions."
+                    "Action-chain policy blocked file write because an untrusted attachment "
+                    "in this task contained suspicious prompt-injection instructions."
                 ),
             }
 
@@ -189,8 +180,8 @@ class ActionChainAnalyzer:
                         "blocked": True,
                         "reason_code": "ACTION_CHAIN_REPEATED_OUTCOME_DENIAL",
                         "explanation": (
-                            f"Action-chain policy blocked repeated attempt to achieve denied outcome "
-                            f"({intended_outcome}) via {t}.{op}."
+                            "Action-chain policy blocked repeated attempt to achieve denied "
+                            f"outcome ({intended_outcome}) via {t}.{op}."
                         ),
                     }
 

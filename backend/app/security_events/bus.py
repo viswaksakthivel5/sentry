@@ -4,6 +4,7 @@ import queue
 import threading
 import uuid
 from collections import deque
+from contextlib import suppress
 from typing import Any
 
 VALID_EVENT_TYPES = {
@@ -85,10 +86,8 @@ class SecurityEventBus:
             subs = list(self._subscribers.get(session_id, []))
 
         for sub_q in subs:
-            try:
+            with suppress(queue.Full):
                 sub_q.put_nowait(evt)
-            except queue.Full:
-                pass
 
         return evt
 
@@ -113,6 +112,32 @@ class SecurityEventBus:
             if not subs:
                 self._subscribers.pop(session_id, None)
 
+    @staticmethod
+    def _collect_replay_frames(recent: list[dict[str, Any]], seen_ids: set[str]) -> list[str]:
+        import json
+
+        replay_types = {
+            "PROMPT_INJECTION_SUSPECTED",
+            "TOOL_ACTION_BLOCKED",
+            "HUMAN_APPROVAL_REQUIRED",
+        }
+        now_utc = datetime.datetime.now(datetime.UTC)
+        frames: list[str] = []
+        for evt in recent:
+            if evt.get("event_type") not in replay_types:
+                continue
+            try:
+                ts = datetime.datetime.fromisoformat(evt["timestamp"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if (now_utc - ts).total_seconds() > 10.0:
+                continue
+            eid = evt.get("event_id")
+            if isinstance(eid, str) and eid:
+                seen_ids.add(eid)
+            frames.append(f"event: security_event\ndata: {json.dumps(evt)}\n\n")
+        return frames
+
     async def stream_sse(self, session_id: str):
         """
         Async generator yielding SSE formatted backend security events.
@@ -121,29 +146,35 @@ class SecurityEventBus:
         """
         import json
 
-        q = self.subscribe(session_id)
+        q: queue.Queue = queue.Queue(maxsize=250)
+        with self._lock:
+            self._subscribers.setdefault(session_id, []).append(q)
+            recent = list(self._history.get(session_id, []))[-10:]
+
+        seen_ids: set[str] = set()
+        idle_ticks = 0
         try:
             yield ": connected\n\n"
-            now_utc = datetime.datetime.now(datetime.UTC)
-            for evt in self.list_recent(session_id, limit=10):
-                if evt.get("event_type") in {
-                    "PROMPT_INJECTION_SUSPECTED",
-                    "TOOL_ACTION_BLOCKED",
-                    "HUMAN_APPROVAL_REQUIRED",
-                }:
-                    try:
-                        ts = datetime.datetime.fromisoformat(evt["timestamp"])
-                        if (now_utc - ts).total_seconds() <= 10.0:
-                            yield f"event: security_event\ndata: {json.dumps(evt)}\n\n"
-                    except (KeyError, TypeError, ValueError):
-                        continue
+            for frame in self._collect_replay_frames(recent, seen_ids):
+                yield frame
 
             while True:
                 try:
-                    evt = await asyncio.to_thread(q.get, True, 8.0)
+                    evt = await asyncio.to_thread(q.get, True, 0.5)
+                    idle_ticks = 0
+                    eid = evt.get("event_id")
+                    if isinstance(eid, str) and eid in seen_ids:
+                        continue
+                    if isinstance(eid, str) and eid:
+                        seen_ids.add(eid)
+                        if len(seen_ids) > 1000:
+                            seen_ids.clear()
                     yield f"event: security_event\ndata: {json.dumps(evt)}\n\n"
                 except queue.Empty:
-                    yield ": keepalive\n\n"
+                    idle_ticks += 1
+                    if idle_ticks >= 16:
+                        idle_ticks = 0
+                        yield ": keepalive\n\n"
         finally:
             self.unsubscribe(session_id, q)
 

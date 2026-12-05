@@ -198,7 +198,9 @@ export const api = {
     return handleJson(res);
   },
 
-  async revokeTask(taskId: string): Promise<{ task_id: string; revoked: boolean }> {
+  async revokeTask(
+    taskId: string
+  ): Promise<{ task_id: string; status: string; revoked_at: string }> {
     const res = await fetch(`${BASE_URL}/tasks/${encodeURIComponent(taskId)}/revoke`, { method: 'POST' });
     return handleJson(res);
   },

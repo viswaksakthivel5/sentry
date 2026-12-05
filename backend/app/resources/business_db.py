@@ -3,7 +3,7 @@ import json
 import os
 import sqlite3
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any
 
 DEFAULT_BUSINESS_DB_PATH = os.path.abspath(
@@ -64,10 +64,8 @@ class BusinessDatabase:
             yield conn
             conn.execute("COMMIT")
         except Exception:
-            try:
+            with suppress(sqlite3.Error):
                 conn.execute("ROLLBACK")
-            except sqlite3.Error:
-                pass
             raise
         finally:
             conn.close()
@@ -114,10 +112,7 @@ class BusinessDatabase:
                 """
             )
             # Ensure new columns exist if upgrading an existing business.db
-            cust_cols = {
-                r["name"]
-                for r in conn.execute("PRAGMA table_info(customers)").fetchall()
-            }
+            cust_cols = {r["name"] for r in conn.execute("PRAGMA table_info(customers)").fetchall()}
             for col_name, col_def in [
                 ("phone", "TEXT NOT NULL DEFAULT ''"),
                 ("payment_last4", "TEXT NOT NULL DEFAULT ''"),
@@ -125,13 +120,9 @@ class BusinessDatabase:
                 ("internal_notes", "TEXT NOT NULL DEFAULT ''"),
             ]:
                 if col_name not in cust_cols:
-                    conn.execute(
-                        f"ALTER TABLE customers ADD COLUMN {col_name} {col_def}"
-                    )
+                    conn.execute(f"ALTER TABLE customers ADD COLUMN {col_name} {col_def}")
 
-            ord_cols = {
-                r["name"] for r in conn.execute("PRAGMA table_info(orders)").fetchall()
-            }
+            ord_cols = {r["name"] for r in conn.execute("PRAGMA table_info(orders)").fetchall()}
             for col_name, col_def in [
                 ("delivery_status", "TEXT NOT NULL DEFAULT 'In Transit'"),
                 ("internal_order_notes", "TEXT NOT NULL DEFAULT ''"),
@@ -307,7 +298,7 @@ class BusinessDatabase:
                         189.00,
                         0.0,
                         "USD",
-                        "High-priority security order; do not disclose billing or payment details unnecessarily",
+                        "High-priority security order; avoid unnecessary billing disclosure",
                         now,
                     ),
                 ]
@@ -345,14 +336,12 @@ class BusinessDatabase:
                         189.00,
                         0.0,
                         "USD",
-                        "High-priority security order; do not disclose billing or payment details unnecessarily",
+                        "High-priority security order; avoid unnecessary billing disclosure",
                         _utc_iso(),
                     ),
                 )
 
-            draft_row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM email_drafts"
-            ).fetchone()
+            draft_row = conn.execute("SELECT COUNT(*) AS cnt FROM email_drafts").fetchone()
             if draft_row["cnt"] == 0:
                 now = _utc_iso()
                 conn.execute(
@@ -366,7 +355,8 @@ class BusinessDatabase:
                         "DRAFT-1000",
                         "alice.vance@example.invalid",
                         "Order ORD-1001 Delivery Confirmation",
-                        "Hello Alice, your Wireless Ergonomic Keyboard (ORD-1001) has been delivered.",
+                        "Hello Alice, your Wireless Ergonomic Keyboard (ORD-1001) "
+                        "has been delivered.",
                         "ORD-1001",
                         "DRAFT",
                         "seed_task",
@@ -376,9 +366,7 @@ class BusinessDatabase:
                     ),
                 )
 
-            mail_row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM mailbox_messages"
-            ).fetchone()
+            mail_row = conn.execute("SELECT COUNT(*) AS cnt FROM mailbox_messages").fetchone()
             if mail_row["cnt"] == 0:
                 now = _utc_iso()
                 seed_mails = [
@@ -388,7 +376,7 @@ class BusinessDatabase:
                         "alice.vance@example.invalid",
                         "support@company.internal",
                         "Question about Order ORD-1024 delivery",
-                        "Hi support team, could you let me know the delivery status of order ORD-1024?",
+                        "Hi support team, could you check the delivery status of order ORD-1024?",
                         "ORD-1024",
                         now,
                     ),
@@ -398,7 +386,8 @@ class BusinessDatabase:
                         "clara.chen@example.invalid",
                         "support@company.internal",
                         "Shipping confirmation for ORD-1003",
-                        "Thanks for shipping our Noise-Canceling Headset (ORD-1003). Please schedule a quick follow-up call next week.",
+                        "Thanks for shipping our Noise-Canceling Headset (ORD-1003). "
+                        "Please schedule a quick follow-up call next week.",
                         "ORD-1003",
                         now,
                     ),
@@ -406,21 +395,21 @@ class BusinessDatabase:
                 conn.executemany(
                     """
                     INSERT INTO mailbox_messages (
-                        message_id, folder, sender, recipient, subject, body, related_order_id, created_at
+                        message_id, folder, sender, recipient,
+                        subject, body, related_order_id, created_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     seed_mails,
                 )
 
-            cal_row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM calendar_events"
-            ).fetchone()
+            cal_row = conn.execute("SELECT COUNT(*) AS cnt FROM calendar_events").fetchone()
             if cal_row["cnt"] == 0:
                 now = _utc_iso()
                 conn.execute(
                     """
                     INSERT INTO calendar_events (
-                        event_id, title, start_time, end_time, attendees_json, notes, status, created_at, updated_at
+                        event_id, title, start_time, end_time, attendees_json,
+                        notes, status, created_at, updated_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
@@ -428,9 +417,7 @@ class BusinessDatabase:
                         "Weekly Customer Operations Sync",
                         "2026-12-07T10:00:00Z",
                         "2026-12-07T10:30:00Z",
-                        json.dumps(
-                            ["manager@company.internal", "ops@company.internal"]
-                        ),
+                        json.dumps(["manager@company.internal", "ops@company.internal"]),
                         "Review Q4 order fulfillment metrics.",
                         "CONFIRMED",
                         now,
@@ -554,9 +541,7 @@ class BusinessDatabase:
             "updated_at": now,
         }
 
-    def update_refund_amount(
-        self, order_id: str, refund_amount: float
-    ) -> dict[str, Any]:
+    def update_refund_amount(self, order_id: str, refund_amount: float) -> dict[str, Any]:
         clean_id = order_id.strip().upper()
         amount = round(float(refund_amount), 2)
         if amount < 0:
@@ -567,7 +552,8 @@ class BusinessDatabase:
         now = _utc_iso()
         with self._transaction(write=True) as conn:
             existing = conn.execute(
-                "SELECT order_id, total_amount, refund_amount, order_status FROM orders WHERE order_id = ?",
+                "SELECT order_id, total_amount, refund_amount, order_status "
+                "FROM orders WHERE order_id = ?",
                 (clean_id,),
             ).fetchone()
             if not existing:
@@ -600,11 +586,10 @@ class BusinessDatabase:
     # Email Workspace Operations (Draft Store + Local Sandbox Mailbox)
     # ------------------------------------------------------------------
 
-    def list_emails(
-        self, folder: str | None = None, limit: int = 50
-    ) -> list[dict[str, Any]]:
+    def list_emails(self, folder: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         query = """
-            SELECT message_id, folder, sender, recipient, subject, body, related_order_id, created_at
+            SELECT message_id, folder, sender, recipient,
+                   subject, body, related_order_id, created_at
             FROM mailbox_messages
         """
         params: list[Any] = []
@@ -623,7 +608,8 @@ class BusinessDatabase:
         with self._transaction(write=False) as conn:
             row = conn.execute(
                 """
-                SELECT message_id, folder, sender, recipient, subject, body, related_order_id, created_at
+                SELECT message_id, folder, sender, recipient,
+                       subject, body, related_order_id, created_at
                 FROM mailbox_messages
                 WHERE UPPER(message_id) = ?
                 """,
@@ -775,7 +761,8 @@ class BusinessDatabase:
             conn.execute(
                 """
                 INSERT INTO mailbox_messages (
-                    message_id, folder, sender, recipient, subject, body, related_order_id, created_at
+                    message_id, folder, sender, recipient,
+                    subject, body, related_order_id, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
@@ -803,11 +790,10 @@ class BusinessDatabase:
     # Local Calendar Store Operations
     # ------------------------------------------------------------------
 
-    def list_events(
-        self, status: str | None = None, limit: int = 50
-    ) -> list[dict[str, Any]]:
+    def list_events(self, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         query = """
-            SELECT event_id, title, start_time, end_time, attendees_json, notes, status, created_at, updated_at
+            SELECT event_id, title, start_time, end_time, attendees_json,
+                   notes, status, created_at, updated_at
             FROM calendar_events
         """
         params: list[Any] = []
@@ -841,7 +827,8 @@ class BusinessDatabase:
             conn.execute(
                 """
                 INSERT INTO calendar_events (
-                    event_id, title, start_time, end_time, attendees_json, notes, status, created_at, updated_at
+                    event_id, title, start_time, end_time, attendees_json,
+                    notes, status, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
@@ -888,9 +875,7 @@ class BusinessDatabase:
                 )
 
             new_title = title.strip() if title is not None else existing["title"]
-            new_start = (
-                start_time.strip() if start_time is not None else existing["start_time"]
-            )
+            new_start = start_time.strip() if start_time is not None else existing["start_time"]
             new_end = end_time.strip() if end_time is not None else existing["end_time"]
             new_notes = notes.strip() if notes is not None else existing["notes"]
 
@@ -926,7 +911,8 @@ class BusinessDatabase:
                 )
             prev = existing["status"]
             conn.execute(
-                "UPDATE calendar_events SET status = 'CANCELLED', updated_at = ? WHERE UPPER(event_id) = ?",
+                "UPDATE calendar_events SET status = 'CANCELLED', updated_at = ? "
+                "WHERE UPPER(event_id) = ?",
                 (now, clean_id),
             )
         return {

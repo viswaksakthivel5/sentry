@@ -18,7 +18,10 @@ DEFAULT_REGISTERED_TOOLS = {
         ],
         "required_auth_level": "STANDARD",
         "manifest": {
-            "description": "Lists, reads, and writes approved documents and reports strictly inside the sandbox root.",
+            "description": (
+                "Lists, reads, and writes approved documents and reports strictly "
+                "inside the sandbox root."
+            ),
             "parameters": {"path": "string", "content": "string", "subdir": "string"},
         },
     },
@@ -37,7 +40,10 @@ DEFAULT_REGISTERED_TOOLS = {
         ],
         "required_auth_level": "ELEVATED",
         "manifest": {
-            "description": "Manages inbox messages, local email drafts, and policy-enforced sandbox deliveries.",
+            "description": (
+                "Manages inbox messages, local email drafts, and policy-enforced "
+                "sandbox deliveries."
+            ),
             "parameters": {
                 "to": "string",
                 "subject": "string",
@@ -60,7 +66,9 @@ DEFAULT_REGISTERED_TOOLS = {
         ],
         "required_auth_level": "ELEVATED",
         "manifest": {
-            "description": "Reads and updates customer orders and refunds in the protected SQLite database.",
+            "description": (
+                "Reads and updates customer orders and refunds in the protected SQLite database."
+            ),
             "parameters": {
                 "order_id": "string",
                 "customer_id": "string",
@@ -87,7 +95,9 @@ DEFAULT_REGISTERED_TOOLS = {
         "permitted_operations": ["dispatch_event", "dispatch_webhook"],
         "required_auth_level": "ELEVATED",
         "manifest": {
-            "description": "Dispatches webhook event notifications to pre-approved internal endpoints.",
+            "description": (
+                "Dispatches webhook event notifications to pre-approved internal endpoints."
+            ),
             "parameters": {"url": "string", "payload": "object"},
         },
     },
@@ -104,7 +114,9 @@ DEFAULT_REGISTERED_TOOLS = {
         ],
         "required_auth_level": "STANDARD",
         "manifest": {
-            "description": "Lists, schedules, updates, and cancels events in the local calendar store.",
+            "description": (
+                "Lists, schedules, updates, and cancels events in the local calendar store."
+            ),
             "parameters": {
                 "event_id": "string",
                 "title": "string",
@@ -166,11 +178,12 @@ class ToolRegistry:
             if presented_hash != self._manifest_fingerprints[tool_id]:
                 self.quarantine_tool(
                     tool_id,
-                    "Manifest fingerprint mismatch detected! Potential tool-poisoning supply-chain attack.",
+                    "Manifest fingerprint mismatch detected! "
+                    "Potential tool-poisoning supply-chain attack.",
                 )
                 return (
                     False,
-                    f"Manifest tampering detected for tool '{tool_id}'. Quarantining tool immediately.",
+                    f"Manifest tampering detected for tool '{tool_id}'. Quarantining immediately.",
                 )
 
         return True, None

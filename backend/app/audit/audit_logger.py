@@ -3,10 +3,11 @@ import json
 import uuid
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from app.database.models import AuditLogModel
 from app.security.crypto import compute_audit_hash, hmac_sign
 from app.security.dlp_classifier import DLPClassifier
-from sqlalchemy.orm import Session
 
 
 class AuditLogger:
@@ -36,8 +37,7 @@ class AuditLogger:
         for k, v in parameters.items():
             val_str = str(v)
             if any(
-                secret_key in k.lower()
-                for secret_key in ["key", "secret", "password", "token"]
+                secret_key in k.lower() for secret_key in ["key", "secret", "password", "token"]
             ):
                 redacted[k] = DLPClassifier.redact_secret(val_str)
             else:
@@ -45,9 +45,7 @@ class AuditLogger:
         redacted_json = json.dumps(redacted, sort_keys=True)
 
         # Retrieve the latest record to obtain prev_hash
-        last_record = (
-            db.query(AuditLogModel).order_by(AuditLogModel.timestamp.desc()).first()
-        )
+        last_record = db.query(AuditLogModel).order_by(AuditLogModel.timestamp.desc()).first()
         prev_hash = last_record.current_hash if last_record else cls.GENESIS_HASH
 
         event_id = f"evt_{uuid.uuid4().hex[:12]}"
@@ -56,7 +54,10 @@ class AuditLogger:
             now = last_record.timestamp + datetime.timedelta(microseconds=1)
 
         # Deterministic payload for hashing
-        payload_str = f"{event_id}|{task_id}|{action_id}|{decision}|{reason_code}|{execution_status}|{redacted_json}"
+        payload_str = (
+            f"{event_id}|{task_id}|{action_id}|{decision}|"
+            f"{reason_code}|{execution_status}|{redacted_json}"
+        )
         curr_hash = compute_audit_hash(prev_hash, payload_str)
 
         # Signed receipt
@@ -84,9 +85,7 @@ class AuditLogger:
         return audit_entry
 
     @classmethod
-    def verify_chain(
-        cls, db: Session
-    ) -> tuple[bool, int, str | None, list[dict[str, Any]]]:
+    def verify_chain(cls, db: Session) -> tuple[bool, int, str | None, list[dict[str, Any]]]:
         """
         Walks the entire audit log from genesis and recomputes all SHA-256 hashes.
         Returns (is_valid, verified_count, error_detail, chain_nodes).
@@ -103,18 +102,27 @@ class AuditLogger:
                 return (
                     False,
                     idx,
-                    f"Broken link at event {rec.event_id}: recorded prev_hash '{rec.prev_hash}' does not match expected '{expected_prev}'.",
+                    (
+                        f"Broken link at event {rec.event_id}: recorded prev_hash "
+                        f"'{rec.prev_hash}' does not match expected '{expected_prev}'."
+                    ),
                     chain_summary,
                 )
 
-            payload_str = f"{rec.event_id}|{rec.task_id}|{rec.action_id}|{rec.decision}|{rec.reason_code}|{rec.execution_status}|{rec.redacted_params}"
+            payload_str = (
+                f"{rec.event_id}|{rec.task_id}|{rec.action_id}|{rec.decision}|"
+                f"{rec.reason_code}|{rec.execution_status}|{rec.redacted_params}"
+            )
             recomputed = compute_audit_hash(rec.prev_hash, payload_str)
 
             if recomputed != rec.current_hash:
                 return (
                     False,
                     idx,
-                    f"Hash mismatch at event {rec.event_id}: payload was modified after logging! Recomputed {recomputed} != Recorded {rec.current_hash}",
+                    (
+                        f"Hash mismatch at event {rec.event_id}: payload was modified after "
+                        f"logging! Recomputed {recomputed} != Recorded {rec.current_hash}"
+                    ),
                     chain_summary,
                 )
 

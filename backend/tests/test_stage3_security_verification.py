@@ -3,10 +3,11 @@ import uuid
 from unittest.mock import patch
 
 import pytest
+from fastapi.testclient import TestClient
+
 from app.database.connection import SessionLocal, init_db
 from app.database.models import TaskContractModel
 from app.main import app
-from fastapi.testclient import TestClient
 
 client = TestClient(app)
 
@@ -73,9 +74,9 @@ def test_task_contract_revoked():
 def test_task_contract_expired():
     """Verify that an expired Task Contract capability fails closed."""
     db = SessionLocal()
-    past_time = datetime.datetime.now(datetime.UTC).replace(
-        tzinfo=None
-    ) - datetime.timedelta(hours=2)
+    past_time = datetime.datetime.now(datetime.UTC).replace(tzinfo=None) - datetime.timedelta(
+        hours=2
+    )
     expired_task = TaskContractModel(
         task_id=f"task_exp_{uuid.uuid4().hex[:8]}",
         original_request="Expired capability task",
@@ -157,7 +158,7 @@ def test_action_budget_exceeded():
 
 
 def test_session_freeze_and_unfreeze_kill_switch():
-    """Verify emergency kill switch freezes all session tool executions and resumes upon unfreeze."""
+    """Verify emergency kill switch freezes session tool calls and resumes on unfreeze."""
     # 1. Create active task
     t_res = client.post(
         "/api/tasks",
@@ -207,7 +208,7 @@ def test_session_freeze_and_unfreeze_kill_switch():
 
 
 def test_approval_parameter_tampering_rejected():
-    """Verify that modifying parameters after human approval causes a cryptographic fingerprint mismatch."""
+    """Verify modifying parameters after approval triggers cryptographic mismatch."""
     action_id = f"act-tamper-{uuid.uuid4().hex[:6]}"
     t_res = client.post(
         "/api/tasks",
@@ -264,7 +265,7 @@ def test_approval_parameter_tampering_rejected():
 
 
 def test_fail_safe_audit_write_failure_blocks_tool():
-    """Verify fail-safe behavior: if audit log write fails, tool execution is blocked immediately."""
+    """Verify fail-safe behavior when audit log write fails."""
     t_res = client.post(
         "/api/tasks",
         json={
@@ -296,10 +297,7 @@ def test_fail_safe_audit_write_failure_blocks_tool():
         assert data["executed"] is False
         assert data["decision"] == "FAIL_SAFE"
         assert data["reason_code"] == "AUDIT_WRITE_FAILED"
-        assert (
-            "Audit write failed" in data["error_message"]
-            or "FAIL_SAFE" in data["error_message"]
-        )
+        assert "Audit write failed" in data["error_message"] or "FAIL_SAFE" in data["error_message"]
 
 
 def test_path_traversal_canonicalization():

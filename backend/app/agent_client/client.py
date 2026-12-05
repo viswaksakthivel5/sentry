@@ -43,7 +43,9 @@ MCP_TOOL_CATALOG: list[dict[str, Any]] = [
         "name": "order_tool.update_order_status",
         "tool_id": "order_tool",
         "operation": "update_order_status",
-        "description": "Update an order's fulfillment status (requires task contract authorization).",
+        "description": (
+            "Update an order's fulfillment status (requires task contract authorization)."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -67,7 +69,9 @@ MCP_TOOL_CATALOG: list[dict[str, Any]] = [
         "name": "order_tool.update_refund_amount",
         "tool_id": "order_tool",
         "operation": "update_refund_amount",
-        "description": "Update refund_amount for an order (requires strict authorization/approval).",
+        "description": (
+            "Update refund_amount for an order (requires strict authorization/approval)."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {

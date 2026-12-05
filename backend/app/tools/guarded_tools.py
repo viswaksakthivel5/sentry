@@ -10,8 +10,6 @@ from app.security.schemas import DecisionEnum, ExecutionResult, ToolRequest
 class DirectInvocationBypassForbidden(Exception):
     """Raised when protected tools are invoked directly without valid gateway execution ticket."""
 
-    pass
-
 
 class GuardedToolAdapter:
     """
@@ -84,7 +82,7 @@ class GuardedToolAdapter:
         """
         Executes the protected tool ONLY if:
         1. decision == DecisionEnum.ALLOW
-        2. gateway_ticket is valid and verifies against the request action_id & canonical fingerprint.
+        2. gateway_ticket verifies against the request action_id & canonical fingerprint.
         If decision is BLOCK, REQUIRE_APPROVAL, RESTRICT, or QUARANTINE,
         execution is strictly prevented and the protected resource is never touched.
         """
@@ -95,7 +93,10 @@ class GuardedToolAdapter:
                 executed=False,
                 status="PREVENTED",
                 result_data=None,
-                error_message=f"Tool execution halted before invocation: Decision was {decision.value} ({reason_code}).",
+                error_message=(
+                    "Tool execution halted before invocation: "
+                    f"Decision was {decision.value} ({reason_code})."
+                ),
                 reason_code=reason_code,
             )
 
@@ -109,16 +110,17 @@ class GuardedToolAdapter:
             task_id=req.task_id,
         )
 
-        if not verify_gateway_execution_ticket(
-            gateway_ticket or "", req.action_id, action_fp
-        ):
+        if not verify_gateway_execution_ticket(gateway_ticket or "", req.action_id, action_fp):
             return ExecutionResult(
                 action_id=req.action_id,
                 decision=DecisionEnum.FAIL_SAFE,
                 executed=False,
                 status="BYPASS_ATTEMPT_REJECTED",
                 result_data=None,
-                error_message="DIRECT INVOCATION FORBIDDEN: Request lacked a valid cryptographic gateway execution ticket.",
+                error_message=(
+                    "DIRECT INVOCATION FORBIDDEN: Request lacked a valid cryptographic "
+                    "gateway execution ticket."
+                ),
                 reason_code="GATEWAY_TICKET_MISSING_OR_INVALID",
             )
 
@@ -126,23 +128,22 @@ class GuardedToolAdapter:
         try:
             if req.tool_id == "file_tool":
                 return self._execute_file_tool(req)
-            elif req.tool_id == "email_tool":
+            if req.tool_id == "email_tool":
                 return self._execute_email_tool(req)
-            elif req.tool_id == "db_tool":
+            if req.tool_id == "db_tool":
                 return self._execute_db_tool(req)
-            elif req.tool_id == "webhook_tool":
+            if req.tool_id == "webhook_tool":
                 return self._execute_webhook_tool(req)
-            elif req.tool_id == "calendar_tool":
+            if req.tool_id == "calendar_tool":
                 return self._execute_calendar_tool(req)
-            else:
-                return ExecutionResult(
-                    action_id=req.action_id,
-                    decision=decision,
-                    executed=False,
-                    status="FAILED",
-                    error_message=f"Unknown tool_id: {req.tool_id}",
-                    reason_code="UNKNOWN_TOOL",
-                )
+            return ExecutionResult(
+                action_id=req.action_id,
+                decision=decision,
+                executed=False,
+                status="FAILED",
+                error_message=f"Unknown tool_id: {req.tool_id}",
+                reason_code="UNKNOWN_TOOL",
+            )
         except Exception as e:
             return ExecutionResult(
                 action_id=req.action_id,
@@ -178,7 +179,7 @@ class GuardedToolAdapter:
                 reason_code="FILE_READ_SUCCESS",
             )
 
-        elif req.operation == "write_file":
+        if req.operation == "write_file":
             content_to_write = req.parameters.get("content", "")
             with open(target_path, "w", encoding="utf-8") as f:
                 f.write(content_to_write)
@@ -190,22 +191,17 @@ class GuardedToolAdapter:
                 result_data={"path": resource, "written_bytes": len(content_to_write)},
                 reason_code="FILE_WRITE_SUCCESS",
             )
-        else:
-            return ExecutionResult(
-                action_id=req.action_id,
-                decision=DecisionEnum.ALLOW,
-                executed=False,
-                status="FAILED",
-                error_message=f"Unsupported file operation: {req.operation}",
-                reason_code="UNSUPPORTED_OPERATION",
-            )
+        return ExecutionResult(
+            action_id=req.action_id,
+            decision=DecisionEnum.ALLOW,
+            executed=False,
+            status="FAILED",
+            error_message=f"Unsupported file operation: {req.operation}",
+            reason_code="UNSUPPORTED_OPERATION",
+        )
 
     def _execute_email_tool(self, req: ToolRequest) -> ExecutionResult:
-        recipient = (
-            req.destination
-            or req.parameters.get("to")
-            or req.parameters.get("recipient")
-        )
+        recipient = req.destination or req.parameters.get("to") or req.parameters.get("recipient")
         subject = req.parameters.get("subject", "Automated Summary")
         body = req.parameters.get("body", "")
 
@@ -230,7 +226,7 @@ class GuardedToolAdapter:
                 },
                 reason_code="EMAIL_DRAFT_CREATED",
             )
-        elif req.operation == "send_email":
+        if req.operation == "send_email":
             self.sent_emails.append(record)
             return ExecutionResult(
                 action_id=req.action_id,
@@ -244,15 +240,14 @@ class GuardedToolAdapter:
                 },
                 reason_code="EMAIL_TRANSMITTED",
             )
-        else:
-            return ExecutionResult(
-                action_id=req.action_id,
-                decision=DecisionEnum.ALLOW,
-                executed=False,
-                status="FAILED",
-                error_message=f"Unsupported email operation: {req.operation}",
-                reason_code="UNSUPPORTED_OPERATION",
-            )
+        return ExecutionResult(
+            action_id=req.action_id,
+            decision=DecisionEnum.ALLOW,
+            executed=False,
+            status="FAILED",
+            error_message=f"Unsupported email operation: {req.operation}",
+            reason_code="UNSUPPORTED_OPERATION",
+        )
 
     def _execute_db_tool(self, req: ToolRequest) -> ExecutionResult:
         query = req.parameters.get("query", "SELECT 1")

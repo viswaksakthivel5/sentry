@@ -146,8 +146,11 @@ export const MyTasksView: React.FC = () => {
           <div className="text-sm font-semibold text-[#F8F8FA]">Create Scoped Task Contract</div>
 
           <div>
-            <label className="block text-[11px] text-[#A7A7B5] mb-1">Objective</label>
+            <label htmlFor="task-objective" className="block text-[11px] text-[#A7A7B5] mb-1">
+              Objective
+            </label>
             <input
+              id="task-objective"
               value={requestText}
               onChange={(e) => setRequestText(e.target.value)}
               className="w-full bg-white/[0.04] border border-white/15 focus:border-[#FF304C]/70 rounded-2xl px-3.5 py-2 text-xs text-[#F8F8FA] focus:outline-none"
@@ -156,42 +159,55 @@ export const MyTasksView: React.FC = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
             <div>
-              <label className="block text-[11px] text-[#A7A7B5] mb-1">Permitted Tools</label>
+              <label htmlFor="task-tools" className="block text-[11px] text-[#A7A7B5] mb-1">
+                Permitted Tools
+              </label>
               <input
+                id="task-tools"
                 value={toolsCsv}
                 onChange={(e) => setToolsCsv(e.target.value)}
                 className="w-full bg-white/[0.04] border border-white/15 rounded-2xl px-3.5 py-2 font-mono text-[#F8F8FA] focus:outline-none focus:border-[#FF304C]/70"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-[#A7A7B5] mb-1">Permitted Operations</label>
+              <label htmlFor="task-ops" className="block text-[11px] text-[#A7A7B5] mb-1">
+                Permitted Operations
+              </label>
               <input
+                id="task-ops"
                 value={opsCsv}
                 onChange={(e) => setOpsCsv(e.target.value)}
                 className="w-full bg-white/[0.04] border border-white/15 rounded-2xl px-3.5 py-2 font-mono text-[#F8F8FA] focus:outline-none focus:border-[#FF304C]/70"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-[#A7A7B5] mb-1">Permitted Resources</label>
+              <label htmlFor="task-resources" className="block text-[11px] text-[#A7A7B5] mb-1">
+                Permitted Resources
+              </label>
               <input
+                id="task-resources"
                 value={resourcesCsv}
                 onChange={(e) => setResourcesCsv(e.target.value)}
                 className="w-full bg-white/[0.04] border border-white/15 rounded-2xl px-3.5 py-2 font-mono text-[#F8F8FA] focus:outline-none focus:border-[#FF304C]/70"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-[#A7A7B5] mb-1">Approved Destinations</label>
+              <label htmlFor="task-dests" className="block text-[11px] text-[#A7A7B5] mb-1">
+                Approved Destinations
+              </label>
               <input
+                id="task-dests"
                 value={destsCsv}
                 onChange={(e) => setDestsCsv(e.target.value)}
                 className="w-full bg-white/[0.04] border border-white/15 rounded-2xl px-3.5 py-2 font-mono text-[#F8F8FA] focus:outline-none focus:border-[#FF304C]/70"
               />
             </div>
             <div className="md:col-span-2">
-              <label className="block text-[11px] text-[#A7A7B5] mb-1">
+              <label htmlFor="task-data-cats" className="block text-[11px] text-[#A7A7B5] mb-1">
                 Data Categories (Minimum Disclosure)
               </label>
               <input
+                id="task-data-cats"
                 value={dataCatsCsv}
                 onChange={(e) => setDataCatsCsv(e.target.value)}
                 className="w-full bg-white/[0.04] border border-white/15 rounded-2xl px-3.5 py-2 font-mono text-[#F8F8FA] focus:outline-none focus:border-[#FF304C]/70"

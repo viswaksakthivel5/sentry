@@ -11,9 +11,7 @@ _logger = logging.getLogger("live_security_guard.crypto")
 _DEFAULT_DEV_SECRET = "live-security-guard-hackathon-2026-secret-key"
 
 _env_mode = (
-    (os.environ.get("LSG_ENV") or os.environ.get("ENVIRONMENT") or "development")
-    .strip()
-    .lower()
+    (os.environ.get("LSG_ENV") or os.environ.get("ENVIRONMENT") or "development").strip().lower()
 )
 _raw_hmac_secret = os.environ.get("GUARD_HMAC_SECRET", "").strip()
 _raw_worker_secret = os.environ.get("GUARD_WORKER_SECRET", "").strip()
@@ -27,22 +25,17 @@ _worker_only = os.environ.get("LSG_WORKER_PROCESS", "0").strip().lower() in {
 if _env_mode == "production":
     if not _worker_only and (
         not _raw_hmac_secret
-        or _raw_hmac_secret
-        in (_DEFAULT_DEV_SECRET, "replace-with-strong-random-hmac-secret")
+        or _raw_hmac_secret in (_DEFAULT_DEV_SECRET, "replace-with-strong-random-hmac-secret")
     ):
-        raise RuntimeError(
-            "GUARD_HMAC_SECRET must be set to a strong unique secret in production."
-        )
-    if (
-        not _raw_worker_secret
-        or _raw_worker_secret == "replace-with-gateway-worker-shared-secret"
-    ):
+        raise RuntimeError("GUARD_HMAC_SECRET must be set to a strong unique secret in production.")
+    if not _raw_worker_secret or _raw_worker_secret == "replace-with-gateway-worker-shared-secret":
         raise RuntimeError(
             "GUARD_WORKER_SECRET must be set to a strong unique secret in production."
         )
 elif not _raw_hmac_secret and not _worker_only:
     _logger.warning(
-        "GUARD_HMAC_SECRET not set; using local development key. Set GUARD_HMAC_SECRET before production deployment."
+        "GUARD_HMAC_SECRET not set; using local development key. "
+        "Set GUARD_HMAC_SECRET before production deployment."
     )
 
 # Secret key for HMAC signing (derived or from environment)
@@ -60,9 +53,7 @@ def create_operator_session_token(
     expires_at = int(time.time()) + max(60, int(ttl_seconds))
     nonce = uuid.uuid4().hex[:12]
     payload = f"LSG_OP_V1:{operator_id}:{nonce}:{expires_at}"
-    sig = hmac.new(
-        OPERATOR_SECRET_KEY, payload.encode("utf-8"), hashlib.sha256
-    ).hexdigest()
+    sig = hmac.new(OPERATOR_SECRET_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
     return f"LSG-OP-V1.{operator_id}.{nonce}.{expires_at}.{sig}"
 
 
@@ -124,9 +115,7 @@ def create_gateway_execution_ticket(action_id: str, action_fp: str) -> str:
     return hmac_sign(ticket_payload)
 
 
-def verify_gateway_execution_ticket(
-    ticket: str, action_id: str, action_fp: str
-) -> bool:
+def verify_gateway_execution_ticket(ticket: str, action_id: str, action_fp: str) -> bool:
     """Verify that a tool execution request originates exclusively from the authorized gateway."""
     if not ticket:
         return False
@@ -147,7 +136,10 @@ def create_bound_execution_ticket(
     """
     nonce = uuid.uuid4().hex
     expires_at = int(time.time()) + max(1, int(ttl_seconds))
-    msg = f"LSG_EXEC_V2:{action_id}:{action_fp}:{tool_id.lower()}:{operation.lower()}:{nonce}:{expires_at}"
+    msg = (
+        f"LSG_EXEC_V2:{action_id}:{action_fp}:{tool_id.lower()}:"
+        f"{operation.lower()}:{nonce}:{expires_at}"
+    )
     sig = hmac.new(WORKER_SECRET_KEY, msg.encode("utf-8"), hashlib.sha256).hexdigest()
     return f"LSG-TICKET-V2.{nonce}.{expires_at}.{sig}"
 
@@ -181,10 +173,11 @@ def verify_bound_execution_ticket(
     if current_ts > expires_at:
         return False, nonce, "GATEWAY_TICKET_EXPIRED"
 
-    msg = f"LSG_EXEC_V2:{action_id}:{action_fp}:{tool_id.lower()}:{operation.lower()}:{nonce}:{expires_at}"
-    expected_sig = hmac.new(
-        WORKER_SECRET_KEY, msg.encode("utf-8"), hashlib.sha256
-    ).hexdigest()
+    msg = (
+        f"LSG_EXEC_V2:{action_id}:{action_fp}:{tool_id.lower()}:"
+        f"{operation.lower()}:{nonce}:{expires_at}"
+    )
+    expected_sig = hmac.new(WORKER_SECRET_KEY, msg.encode("utf-8"), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected_sig, provided_sig):
         return False, nonce, "GATEWAY_TICKET_INVALID_SIGNATURE"
 

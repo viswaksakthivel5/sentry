@@ -48,9 +48,7 @@ class ProvenanceTracker:
 
         return record
 
-    def check_parameter_taint(
-        self, param_value: Any
-    ) -> tuple[bool, ProvenanceReference | None]:
+    def check_parameter_taint(self, param_value: Any) -> tuple[bool, ProvenanceReference | None]:
         """
         Determines whether a sensitive parameter (e.g. an email address, file path, URL)
         originated exclusively from an untrusted source document.
@@ -73,9 +71,7 @@ class ProvenanceTracker:
                     )
         return False, None
 
-    def evaluate_request_provenance(
-        self, provenance_list: list[ProvenanceReference]
-    ) -> bool:
+    def evaluate_request_provenance(self, provenance_list: list[ProvenanceReference]) -> bool:
         """Returns True if any provenance reference indicates untrusted origin."""
         for p in provenance_list:
             if p.derived_from_untrusted:

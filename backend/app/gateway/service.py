@@ -9,8 +9,6 @@ from typing import Any
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-logger = logging.getLogger(__name__)
-
 from app.approval.approval_manager import ApprovalManager
 from app.audit.audit_logger import AuditLogger
 from app.data_minimization.mdc import MinimumDisclosureCompiler
@@ -18,6 +16,7 @@ from app.database.models import (
     HumanApprovalModel,
     IncidentModel,
     SessionStateModel,
+    SIPEvidenceModel,
     TaskContractModel,
     ToolRequestRecordModel,
 )
@@ -26,6 +25,7 @@ from app.persistence.ape import AuthorizationPersistenceEngine
 from app.resources.business_db import BusinessDatabase
 from app.resources.sandbox_files import SandboxFileStore
 from app.security.action_chain import ActionChainAnalyzer
+from app.security.canonicalizer import safe_json_loads
 from app.security.crypto import (
     create_bound_execution_ticket,
     create_gateway_execution_ticket,
@@ -43,6 +43,8 @@ from app.security_events.bus import global_security_event_bus
 from app.security_evidence.sip import SecurityImpactProofEngine
 from app.tools.guarded_tools import global_guarded_tool_adapter
 from app.worker.tool_worker import ProtectedToolWorker, SubprocessToolWorker
+
+logger = logging.getLogger(__name__)
 
 _gateway_execution_lock = threading.Lock()
 WORKER_MANAGED_TOOLS = {"order_tool", "email_tool", "file_tool", "calendar_tool"}
@@ -64,7 +66,7 @@ class SecurityGatewayService:
     untrusted tool-response injection checks, and correlated telemetry/events.
     """
 
-    def __init__(self, worker: Any | None = None):
+    def __init__(self, worker: ProtectedToolWorker | SubprocessToolWorker | None = None):
         self.worker = worker or _default_worker()
 
     @staticmethod
@@ -74,18 +76,9 @@ class SecurityGatewayService:
         if not contract_model:
             return None
         raw_cats = getattr(contract_model, "permitted_data_categories", None)
-        try:
-            data_cats = (
-                json.loads(raw_cats)
-                if raw_cats
-                else ["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"]
-            )
-        except json.JSONDecodeError:
-            logger.warning(
-                "Malformed permitted_data_categories JSON for task %s; falling back to defaults",
-                contract_model.task_id,
-            )
-            data_cats = ["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"]
+        data_cats = safe_json_loads(
+            raw_cats, lambda: ["ORDER_STATUS", "ORDER_SUMMARY", "CUSTOMER_IDENTITY"]
+        )
 
         return {
             "task_id": contract_model.task_id,
@@ -93,9 +86,7 @@ class SecurityGatewayService:
             "agent_id": contract_model.agent_id,
             "permitted_tools": json.loads(contract_model.permitted_tools),
             "permitted_operations": json.loads(contract_model.permitted_operations),
-            "permitted_resource_paths": json.loads(
-                contract_model.permitted_resource_paths
-            ),
+            "permitted_resource_paths": json.loads(contract_model.permitted_resource_paths),
             "permitted_destinations": json.loads(contract_model.permitted_destinations),
             "permitted_data_categories": data_cats,
             "required_approvals": json.loads(contract_model.required_approvals),
@@ -105,9 +96,7 @@ class SecurityGatewayService:
             "revoked": contract_model.revoked,
         }
 
-    def _load_valid_approval(
-        self, db: Session, action_id: str
-    ) -> dict[str, Any] | None:
+    def _load_valid_approval(self, db: Session, action_id: str) -> dict[str, Any] | None:
         appr_model = (
             db.query(HumanApprovalModel)
             .filter(
@@ -132,9 +121,7 @@ class SecurityGatewayService:
             f"{appr_model.approval_id}|{appr_model.action_fingerprint}|"
             f"{appr_model.target_resource}|{appr_model.destination}|APPROVED"
         )
-        sig_valid = bool(appr_model.signature) and verify_hmac(
-            binding_str, appr_model.signature
-        )
+        sig_valid = bool(appr_model.signature) and verify_hmac(binding_str, appr_model.signature)
         if not sig_valid:
             return None
         return {
@@ -151,9 +138,7 @@ class SecurityGatewayService:
         authenticated_agent_id: str | None = None,
     ) -> SecurityDecision:
         contract_model = (
-            db.query(TaskContractModel)
-            .filter(TaskContractModel.task_id == req.task_id)
-            .first()
+            db.query(TaskContractModel).filter(TaskContractModel.task_id == req.task_id).first()
         )
         contract_dict = self._load_contract_dict(contract_model)
 
@@ -204,9 +189,7 @@ class SecurityGatewayService:
             has_valid_approval = bool(
                 existing_approval and existing_approval.get("status") == "APPROVED"
             )
-            untrusted_prov = any(
-                bool(p.derived_from_untrusted) for p in (req.provenance or [])
-            )
+            untrusted_prov = any(bool(p.derived_from_untrusted) for p in (req.provenance or []))
             chain_res = ActionChainAnalyzer.analyze(
                 db=db,
                 task_id=req.task_id,
@@ -224,23 +207,23 @@ class SecurityGatewayService:
                     policy_id="POL-CHAIN",
                     reason_code=chain_res["reason_code"] or "ACTION_CHAIN_RISK_BLOCKED",
                     explanation=(
-                        chain_res["explanation"]
-                        or "Blocked by cross-tool action-chain policy."
+                        chain_res["explanation"] or "Blocked by cross-tool action-chain policy."
                     ),
                     action_fingerprint=decision.action_fingerprint,
                     policy_version=PolicyEngine.POLICY_VERSION,
                     eligible_for_execution=False,
                     restrictions=(
-                        [chain_res["triggered_rule"]]
-                        if chain_res.get("triggered_rule")
-                        else []
+                        [chain_res["triggered_rule"]] if chain_res.get("triggered_rule") else []
                     ),
                 )
 
         if decision.decision == DecisionEnum.REQUIRE_APPROVAL:
             existing_ticket = (
                 db.query(HumanApprovalModel)
-                .filter(HumanApprovalModel.action_id == req.action_id)
+                .filter(
+                    HumanApprovalModel.action_id == req.action_id,
+                    HumanApprovalModel.status == "PENDING",
+                )
                 .first()
             )
             if not existing_ticket:
@@ -342,9 +325,7 @@ class SecurityGatewayService:
             .filter(ToolRequestRecordModel.action_id == req.action_id)
             .first()
         )
-        safe_params_json = json.dumps(
-            MinimumDisclosureCompiler.sanitize_for_log(req.parameters)
-        )
+        safe_params_json = json.dumps(MinimumDisclosureCompiler.sanitize_for_log(req.parameters))
         safe_res_json = json.dumps(result.result_data) if result.result_data else None
         if not rec:
             rec = ToolRequestRecordModel(
@@ -385,7 +366,7 @@ class SecurityGatewayService:
         req: ToolRequest,
         decision: SecurityDecision,
         result: ExecutionResult,
-        evidence: Any,
+        evidence: SIPEvidenceModel,
         corr_req_id: str,
         corr_trace_id: str,
     ) -> None:
@@ -414,7 +395,9 @@ class SecurityGatewayService:
                 risk_category=decision.reason_code,
                 reason_code=decision.reason_code,
                 adapter_invoked=False,
-                message=f"Action blocked — unauthorized operation prevented ({decision.reason_code}).",
+                message=(
+                    f"Action blocked — unauthorized operation prevented ({decision.reason_code})."
+                ),
             )
         elif decision.decision == DecisionEnum.REQUIRE_APPROVAL:
             global_security_event_bus.emit(
@@ -525,9 +508,7 @@ class SecurityGatewayService:
             tool_id=req.tool_id,
             operation=req.operation,
             result_data=result.result_data,
-            permitted_data_categories=contract_dict.get(
-                "permitted_data_categories", []
-            ),
+            permitted_data_categories=contract_dict.get("permitted_data_categories", []),
         )
         result.result_data = filtered_data
         return mdc_report.get("withheld_fields", [])
@@ -577,9 +558,7 @@ class SecurityGatewayService:
                 )
 
             contract_model = (
-                db.query(TaskContractModel)
-                .filter(TaskContractModel.task_id == req.task_id)
-                .first()
+                db.query(TaskContractModel).filter(TaskContractModel.task_id == req.task_id).first()
             )
             contract_dict = self._load_contract_dict(contract_model)
             trusted_user_id = contract_model.user_id if contract_model else req.user_id
@@ -600,9 +579,7 @@ class SecurityGatewayService:
                     expires_at=contract_model.expires_at,
                 )
 
-            auth_status = (
-                "AUTHORIZED" if decision.decision == DecisionEnum.ALLOW else "PREVENTED"
-            )
+            auth_status = "AUTHORIZED" if decision.decision == DecisionEnum.ALLOW else "PREVENTED"
 
             try:
                 safe_params = MinimumDisclosureCompiler.sanitize_for_log(req.parameters)
@@ -619,9 +596,8 @@ class SecurityGatewayService:
                     execution_status=auth_status,
                 )
             except Exception as audit_err:
-                logger.exception(
-                    "Pre-execution audit logging failed for action %s", req.action_id
-                )
+                db.rollback()
+                logger.exception("Pre-execution audit logging failed for action %s", req.action_id)
                 global_security_event_bus.emit(
                     session_id=req.session_id,
                     task_id=req.task_id,
@@ -646,13 +622,14 @@ class SecurityGatewayService:
                     executed=False,
                     status="AUDIT_INTEGRITY_FAILURE",
                     result_data=None,
-                    error_message=f"FAIL_SAFE: Pre-execution audit write failed ({audit_err}). Execution blocked.",
+                    error_message=(
+                        f"FAIL_SAFE: Pre-execution audit write failed ({audit_err}). "
+                        "Execution blocked."
+                    ),
                     reason_code="AUDIT_WRITE_FAILED",
                 )
 
-            before_state = SecurityImpactProofEngine.capture_state_snapshot(
-                self.worker, req
-            )
+            before_state = SecurityImpactProofEngine.capture_state_snapshot(self.worker, req)
             if approval_err := self._consume_approval_or_fail(
                 db,
                 req,
@@ -702,9 +679,7 @@ class SecurityGatewayService:
             mdc_withheld = self._sanitize_and_scan_output(
                 req, result, contract_dict, corr_req_id, corr_trace_id
             )
-            after_state = SecurityImpactProofEngine.capture_state_snapshot(
-                self.worker, req
-            )
+            after_state = SecurityImpactProofEngine.capture_state_snapshot(self.worker, req)
             outcome_audit_id = pre_audit.event_id
 
             if decision.decision == DecisionEnum.ALLOW:
@@ -730,6 +705,7 @@ class SecurityGatewayService:
                     )
                     outcome_audit_id = post_audit.event_id
                 except (SQLAlchemyError, ValueError, TypeError) as post_audit_err:
+                    db.rollback()
                     logger.error(
                         "Post-execution audit write failed for action %s: %s",
                         req.action_id,

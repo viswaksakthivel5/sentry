@@ -1,7 +1,8 @@
 import datetime
 
-from app.database.connection import Base
 from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text
+
+from app.database.connection import Base
 
 
 def _utc_now() -> datetime.datetime:
@@ -105,9 +106,7 @@ class ContentFindingModel(Base):
 
     content_id = Column(String(64), primary_key=True, index=True)
     source_name = Column(String(256), nullable=False)
-    source_type = Column(
-        String(32), nullable=False
-    )  # PDF, HTML, DOCX, EMAIL, TOOL_OUTPUT
+    source_type = Column(String(32), nullable=False)  # PDF, HTML, DOCX, EMAIL, TOOL_OUTPUT
     trust_classification = Column(
         String(32), nullable=False
     )  # USER_AUTHORIZED, UNTRUSTED_PDF, etc.
@@ -142,9 +141,7 @@ class IncidentModel(Base):
     task_id = Column(String(64), index=True, nullable=True)
     action_id = Column(String(64), nullable=True)
     source_id = Column(String(64), nullable=True)
-    status = Column(
-        String(32), default="OPEN"
-    )  # OPEN, INVESTIGATING, CONTAINED, RESOLVED
+    status = Column(String(32), default="OPEN")  # OPEN, INVESTIGATING, CONTAINED, RESOLVED
     created_at = Column(DateTime, default=_utc_now)
 
 
@@ -180,9 +177,7 @@ class PersistentRestrictionModel(Base):
 
     restriction_id = Column(String(64), primary_key=True, index=True)
     task_id = Column(String(64), index=True, nullable=False)
-    scope_type = Column(
-        String(32), nullable=False
-    )  # OPERATION, RESOURCE, DESTINATION, TOOL
+    scope_type = Column(String(32), nullable=False)  # OPERATION, RESOURCE, DESTINATION, TOOL
     tool_id = Column(String(64), nullable=False)
     normalized_operation = Column(String(64), nullable=True)
     normalized_target = Column(String(256), nullable=True)

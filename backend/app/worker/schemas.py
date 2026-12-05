@@ -47,9 +47,7 @@ def _validate_optional_email(value: str | None) -> str | None:
 OrderId = Annotated[
     str,
     AfterValidator(
-        lambda v: _validate_prefixed_id(
-            v, ORDER_ID_RE, "order_id must match format ORD-<id>"
-        )
+        lambda v: _validate_prefixed_id(v, ORDER_ID_RE, "order_id must match format ORD-<id>")
     ),
 ]
 OptionalOrderId = Annotated[
@@ -79,25 +77,19 @@ OptionalCustomerId = Annotated[
 MessageId = Annotated[
     str,
     AfterValidator(
-        lambda v: _validate_prefixed_id(
-            v, MESSAGE_ID_RE, "message_id must match format MSG-<id>"
-        )
+        lambda v: _validate_prefixed_id(v, MESSAGE_ID_RE, "message_id must match format MSG-<id>")
     ),
 ]
 DraftId = Annotated[
     str,
     AfterValidator(
-        lambda v: _validate_prefixed_id(
-            v, DRAFT_ID_RE, "draft_id must match format DRAFT-<id>"
-        )
+        lambda v: _validate_prefixed_id(v, DRAFT_ID_RE, "draft_id must match format DRAFT-<id>")
     ),
 ]
 EventId = Annotated[
     str,
     AfterValidator(
-        lambda v: _validate_prefixed_id(
-            v, EVENT_ID_RE, "event_id must match format EVT-<id>"
-        )
+        lambda v: _validate_prefixed_id(v, EVENT_ID_RE, "event_id must match format EVT-<id>")
     ),
 ]
 EmailAddress = Annotated[str, AfterValidator(_validate_email)]

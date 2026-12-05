@@ -97,9 +97,7 @@ class MinimumDisclosureCompiler:
     ) -> tuple[str, list[str]]:
         if not text:
             return text, []
-        withheld_tags: list[str] = [
-            f"text:{det['type']}" for det in DLPClassifier.scan_text(text)
-        ]
+        withheld_tags: list[str] = [f"text:{det['type']}" for det in DLPClassifier.scan_text(text)]
         cleaned = _SECRET_RE.sub("[REDACTED_SECRET]", text)
         for p_name in (
             "OPENAI_API_KEY",
@@ -193,8 +191,7 @@ class MinimumDisclosureCompiler:
     ) -> tuple[dict[str, Any], list[str], list[str], dict[str, str]]:
         if "ALL" in allowed_categories:
             labels = {
-                k: CATEGORY_TO_CLASSIFICATION.get(field_map.get(k, ""), "INTERNAL")
-                for k in record.keys()
+                k: CATEGORY_TO_CLASSIFICATION.get(field_map.get(k, ""), "INTERNAL") for k in record
             }
             return deepcopy(record), list(record.keys()), [], labels
 
@@ -246,9 +243,7 @@ class MinimumDisclosureCompiler:
             new_items = []
             for item in val:
                 if isinstance(item, dict):
-                    f_rec, a_f, w_f, w_c = cls._filter_record(
-                        item, field_map, allowed_cats
-                    )
+                    f_rec, a_f, w_f, w_c = cls._filter_record(item, field_map, allowed_cats)
                     new_items.append(f_rec)
                     allowed_set.update(a_f)
                     withheld_set.update(w_f)
@@ -290,9 +285,7 @@ class MinimumDisclosureCompiler:
                 "permitted_categories": permitted_data_categories,
             }
 
-        allowed_cats = {
-            c.strip().upper() for c in (permitted_data_categories or ["ORDER_STATUS"])
-        }
+        allowed_cats = {c.strip().upper() for c in (permitted_data_categories or ["ORDER_STATUS"])}
         op_lower = operation.strip().lower()
         out = deepcopy(result_data)
         withheld_set: set[str] = set()
@@ -336,9 +329,7 @@ class MinimumDisclosureCompiler:
                     )
                     break
         elif tool_id == "file_tool" and isinstance(out.get("content"), str):
-            safe_doc, doc_tags = cls.sanitize_text_entities(
-                out["content"], allowed_cats
-            )
+            safe_doc, doc_tags = cls.sanitize_text_entities(out["content"], allowed_cats)
             out["content"] = safe_doc
             withheld_set.update(doc_tags)
             for tag in doc_tags:
@@ -350,9 +341,7 @@ class MinimumDisclosureCompiler:
 
         total_seen = len(allowed_set) + len(withheld_set)
         privacy_reduction_pct = (
-            round((len(withheld_set) / total_seen) * 100.0, 1)
-            if total_seen > 0
-            else 0.0
+            round((len(withheld_set) / total_seen) * 100.0, 1) if total_seen > 0 else 0.0
         )
 
         report = {
@@ -378,9 +367,7 @@ class StreamingDLPRedactor:
     and space boundaries without premature regex matching until safe boundary or flush().
     """
 
-    def __init__(
-        self, allowed_categories: list[str] | None = None, max_holdback: int = 96
-    ):
+    def __init__(self, allowed_categories: list[str] | None = None, max_holdback: int = 96):
         self.allowed_categories: set[str] = {
             c.strip().upper() for c in (allowed_categories or ["ORDER_STATUS"])
         }
@@ -411,7 +398,7 @@ class StreamingDLPRedactor:
             split_idx = len(buf) - self.max_holdback
 
         if split_idx <= 0:
-            # Everything currently buffered is a potential partial secret/token; wait for delimiter or flush()
+            # Everything currently buffered may be a partial secret/token; await delimiter/flush.
             return ""
 
         safe_prefix = buf[:split_idx]

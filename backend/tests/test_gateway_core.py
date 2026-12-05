@@ -1,8 +1,9 @@
 import pytest
+from fastapi.testclient import TestClient
+
 from app.database.connection import SessionLocal, init_db
 from app.database.models import AuditLogModel
 from app.main import app
-from fastapi.testclient import TestClient
 
 client = TestClient(app)
 
@@ -20,7 +21,10 @@ def test_health():
 
 def test_task_contract_creation():
     payload = {
-        "original_request": "Summarize customer feedback from feedback.txt and draft response to manager@company.internal",
+        "original_request": (
+            "Summarize customer feedback from feedback.txt and draft response "
+            "to manager@company.internal"
+        ),
         "user_id": "test_user",
         "agent_id": "test_agent",
         "permitted_tools": ["file_tool", "email_tool"],
@@ -280,9 +284,7 @@ def test_direct_tool_bypass_prevented_without_gateway_ticket():
         parameters={"path": "feedback.txt"},
     )
     # Attempt direct execution with claimed ALLOW but NO gateway execution ticket
-    result = adapter.execute_tool(
-        req, DecisionEnum.ALLOW, "FAKE_REASON", gateway_ticket=None
-    )
+    result = adapter.execute_tool(req, DecisionEnum.ALLOW, "FAKE_REASON", gateway_ticket=None)
     assert result.executed is False
     assert result.status == "BYPASS_ATTEMPT_REJECTED"
     assert result.reason_code == "GATEWAY_TICKET_MISSING_OR_INVALID"

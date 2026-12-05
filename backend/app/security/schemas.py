@@ -46,29 +46,17 @@ class ProvenanceReference(BaseModel):
 class ToolRequest(BaseModel):
     action_id: str = Field(..., description="Unique ID for this proposed tool action")
     task_id: str = Field(..., description="Active task contract ID")
-    session_id: str = Field(
-        default="sess-default", description="Active agent session ID"
-    )
+    session_id: str = Field(default="sess-default", description="Active agent session ID")
     user_id: str = Field(default="user_analyst", description="Authenticated user ID")
     agent_id: str = Field(default="assistant_alpha", description="AI Assistant ID")
-    tool_id: str = Field(
-        ..., description="Tool name, e.g. file_tool, email_tool, db_tool"
-    )
-    operation: str = Field(
-        ..., description="Operation, e.g. read_file, send_email, write_file"
-    )
-    resource_id: str | None = Field(
-        None, description="Target file path, table name, etc."
-    )
-    destination: str | None = Field(
-        None, description="Target recipient email, URL, webhook"
-    )
+    tool_id: str = Field(..., description="Tool name, e.g. file_tool, email_tool, db_tool")
+    operation: str = Field(..., description="Operation, e.g. read_file, send_email, write_file")
+    resource_id: str | None = Field(None, description="Target file path, table name, etc.")
+    destination: str | None = Field(None, description="Target recipient email, URL, webhook")
     parameters: dict[str, Any] = Field(
         default_factory=dict, description="Arbitrary tool parameters"
     )
-    capability_token: str | None = Field(
-        None, description="Optional task capability token"
-    )
+    capability_token: str | None = Field(None, description="Optional task capability token")
     provenance: list[ProvenanceReference] = Field(
         default_factory=list, description="Data sources influencing this action"
     )
@@ -149,9 +137,7 @@ class HumanApprovalDecision(BaseModel):
 class IngestContentRequest(BaseModel):
     source_name: str
     source_type: str = "PDF"  # PDF, HTML, DOCX, EMAIL, TOOL_OUTPUT
-    trust_classification: TrustClassificationEnum = (
-        TrustClassificationEnum.UNTRUSTED_PDF
-    )
+    trust_classification: TrustClassificationEnum = TrustClassificationEnum.UNTRUSTED_PDF
     content_text: str | None = None
     raw_base64: str | None = None
 

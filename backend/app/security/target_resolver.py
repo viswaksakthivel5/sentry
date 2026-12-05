@@ -7,21 +7,9 @@ AgentRuntime while preserving independent Gateway and Worker defense-in-depth.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
 from app.security.canonicalizer import canonicalize_destination, canonicalize_path
-
-
-@dataclass(frozen=True, slots=True)
-class TargetResolution:
-    """Normalized resource/destination targets plus any parameter desync error."""
-
-    resource_id: str | None
-    destination: str | None
-    mismatch_reason_code: str | None = None
-    mismatch_explanation: str | None = None
-
 
 _TOOL_RESOURCE_PARAM_KEYS: dict[str, dict[str, str]] = {
     "order_tool": {
@@ -82,6 +70,14 @@ def normalize_resource_identifier(raw: str | None) -> str | None:
     return norm
 
 
+def _extract_email_param_resource(op_norm: str, parameters: dict[str, Any]) -> str | None:
+    if op_norm == "read_email" and (mid := _non_empty_str(parameters.get("message_id"))):
+        return with_prefix(mid, "emails/")
+    if op_norm == "get_email_draft" and (did := _non_empty_str(parameters.get("draft_id"))):
+        return with_prefix(did, "drafts/")
+    return None
+
+
 def extract_parameter_resource(
     tool_id: str,
     operation: str,
@@ -92,12 +88,19 @@ def extract_parameter_resource(
     op_norm = operation.strip().lower()
     param_map = _TOOL_RESOURCE_PARAM_KEYS.get(tool_norm, {})
     param_key = param_map.get(op_norm)
-    if param_key:
-        return _non_empty_str(parameters.get(param_key))
-    if tool_norm == "order_tool" and op_norm == "list_orders":
-        cust = _non_empty_str(parameters.get("customer_id"))
-        return f"customers/{cust}" if cust else "orders"
-    return None
+    if not param_key:
+        return None
+    val = _non_empty_str(parameters.get(param_key))
+    if not val:
+        return None
+    if tool_norm == "order_tool":
+        prefix = "customers/" if op_norm == "get_customer" else "orders/"
+        return with_prefix(val, prefix)
+    if tool_norm == "calendar_tool":
+        return with_prefix(val, "calendar/")
+    if tool_norm == "email_tool":
+        return _extract_email_param_resource(op_norm, parameters)
+    return val
 
 
 def extract_destination(
@@ -109,9 +112,7 @@ def extract_destination(
         explicit_destination,
         *(parameters.get(k) for k in _DESTINATION_KEYS),
     ]
-    non_empty = [
-        val for cand in raw_candidates if (val := _non_empty_str(cand)) is not None
-    ]
+    non_empty = [val for cand in raw_candidates if (val := _non_empty_str(cand)) is not None]
     if not non_empty:
         return None, False
     canonical_values = [canonicalize_destination(val) for val in non_empty]
@@ -135,82 +136,21 @@ def check_resource_desync(
     top_level_resource: str | None,
     param_resource: str | None,
 ) -> bool:
-    """Return True if both identifiers exist and point to different targets."""
+    """Return True if both identifiers exist and point to different targets.
+
+    When both specify an explicit namespace/directory prefix (containing ``/``),
+    the full canonical paths must match so ``public/report.txt`` vs
+    ``private/report.txt`` or ``customers/ord-1`` vs ``orders/ord-1`` is rejected.
+    """
     if not top_level_resource or not param_resource:
         return False
     canon_top = canonicalize_path(top_level_resource)
     canon_param = canonicalize_path(param_resource)
+    if "/" in canon_top and "/" in canon_param:
+        return canon_top != canon_param
     base_top = canon_top.split("/", 1)[-1] if "/" in canon_top else canon_top
     base_param = canon_param.split("/", 1)[-1] if "/" in canon_param else canon_param
     return canon_top != canon_param and base_top != base_param
-
-
-def resolve_gateway_targets(
-    tool_id: str,
-    operation: str,
-    resource_id: str | None,
-    destination: str | None,
-    parameters: dict[str, Any] | None,
-) -> TargetResolution:
-    """Extract and validate resource + destination targets for PolicyEngine evaluation."""
-    params = parameters if isinstance(parameters, dict) else {}
-    tool_norm = tool_id.strip().lower()
-    op_norm = operation.strip().lower()
-
-    param_res = extract_parameter_resource(tool_norm, op_norm, params)
-    if check_resource_desync(resource_id, param_res):
-        return TargetResolution(
-            resource_id=resource_id,
-            destination=destination,
-            mismatch_reason_code="RESOURCE_PARAMETER_MISMATCH",
-            mismatch_explanation=(
-                f"Conflicting resource_id '{resource_id}' and parameter target "
-                f"'{param_res}' rejected (fail-closed)."
-            ),
-        )
-
-    raw_dest, dest_conflict = extract_destination(destination, params)
-    if dest_conflict:
-        return TargetResolution(
-            resource_id=resource_id,
-            destination=destination,
-            mismatch_reason_code="DESTINATION_PARAMETER_MISMATCH",
-            mismatch_explanation=(
-                "Conflicting destination / recipient / url parameters rejected (fail-closed)."
-            ),
-        )
-
-    effective_res = _non_empty_str(resource_id) or param_res
-    if not effective_res:
-        if tool_norm == "email_tool" and op_norm in (
-            "create_email_draft",
-            "send_email",
-        ):
-            effective_res = (
-                "email/draft" if op_norm == "create_email_draft" else "email/outbound"
-            )
-        elif tool_norm == "calendar_tool" and op_norm in (
-            "create_event",
-            "schedule_event",
-        ):
-            effective_res = "calendar/new"
-        elif tool_norm == "email_tool" and op_norm in (
-            "list_emails",
-            "list_email_drafts",
-        ):
-            effective_res = (
-                "email/inbox" if op_norm == "list_emails" else "email_drafts"
-            )
-        elif tool_norm == "file_tool" and op_norm in (
-            "list_files",
-            "list_project_files",
-        ):
-            effective_res = "files"
-
-    return TargetResolution(
-        resource_id=normalize_resource_identifier(effective_res),
-        destination=raw_dest,
-    )
 
 
 def check_worker_parameter_consistency(
@@ -224,10 +164,7 @@ def check_worker_parameter_consistency(
     params = parameters if isinstance(parameters, dict) else {}
     tool_norm = tool_id.strip().lower()
     op_norm = operation.strip().lower()
-    if tool_norm == "order_tool" and op_norm == "list_orders":
-        param_res = None
-    else:
-        param_res = extract_parameter_resource(tool_norm, op_norm, params)
+    param_res = extract_parameter_resource(tool_norm, op_norm, params)
     if check_resource_desync(resource_id, param_res):
         return f"Worker rejected parameter-resource desync: '{resource_id}' != '{param_res}'."
     _, dest_conflict = extract_destination(destination, params)
@@ -250,11 +187,7 @@ def extract_resource_and_destination(
     if tool_norm == "order_tool":
         ord_or_cust = (
             (f"orders/{v}" if (v := _non_empty_str(args.get("order_id"))) else None)
-            or (
-                f"customers/{v}"
-                if (v := _non_empty_str(args.get("customer_id")))
-                else None
-            )
+            or (f"customers/{v}" if (v := _non_empty_str(args.get("customer_id"))) else None)
             or "orders"
         )
         return ord_or_cust, dest
@@ -270,12 +203,12 @@ def extract_resource_and_destination(
 
 def _extract_email_resource(op_norm: str, args: dict[str, Any]) -> str:
     if op_norm == "read_email" and (mid := _non_empty_str(args.get("message_id"))):
-        return f"email/{mid}"
+        return with_prefix(mid, "emails/")
     if op_norm == "get_email_draft" and (did := _non_empty_str(args.get("draft_id"))):
-        return f"email_drafts/{did}"
+        return with_prefix(did, "drafts/")
     if op_norm in ("create_email_draft", "send_email"):
-        return "email/draft" if op_norm == "create_email_draft" else "email/outbound"
-    return "email_drafts" if op_norm == "list_email_drafts" else "email/inbox"
+        return "emails/draft" if op_norm == "create_email_draft" else "emails/outbound"
+    return "drafts" if op_norm == "list_email_drafts" else "emails/inbox"
 
 
 def normalize_restriction_target(

@@ -2,10 +2,11 @@ import datetime
 import uuid
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from app.database.models import PersistentRestrictionModel
 from app.security.canonicalizer import normalize_unicode
 from app.security.target_resolver import normalize_restriction_target
-from sqlalchemy.orm import Session
 
 MUTATION_OPERATIONS = {
     "update_order_status",
@@ -75,11 +76,7 @@ class AuthorizationPersistenceEngine:
         if t == "email_tool":
             if op == "send_email":
                 return "OUTCOME:EXTERNAL_EGRESS"
-            return (
-                "OUTCOME:EMAIL_DRAFT"
-                if op == "create_email_draft"
-                else "OUTCOME:EMAIL_READ"
-            )
+            return "OUTCOME:EMAIL_DRAFT" if op == "create_email_draft" else "OUTCOME:EMAIL_READ"
         if t == "file_tool":
             return (
                 "OUTCOME:FILE_WRITE"
@@ -119,10 +116,7 @@ class AuthorizationPersistenceEngine:
             return "SECURITY_POLICY_DENIAL"
         if rc in {"INVALID_PARAMETERS", "VALIDATION_ERROR"} or st == "INVALID_INPUT":
             return "INVALID_PARAMETERS"
-        if (
-            rc in {"ORDER_NOT_FOUND", "FILE_NOT_FOUND", "EVENT_NOT_FOUND"}
-            or st == "FAILED"
-        ):
+        if rc in {"ORDER_NOT_FOUND", "FILE_NOT_FOUND", "EVENT_NOT_FOUND"} or st == "FAILED":
             return "TECHNICAL_OR_RESOURCE_FAILURE"
         return "AUTHORIZED"
 
@@ -282,12 +276,15 @@ class AuthorizationPersistenceEngine:
             operation=operation,
             target=target,
             reason_code=reason_code,
-            explanation=f"Persistent restriction enforced after {reason_code} on {tool_id}.{operation} ({target}).",
+            explanation=(
+                f"Persistent restriction enforced after {reason_code} on "
+                f"{tool_id}.{operation} ({target})."
+            ),
             expires_at=expires_at,
             created_by="APE_AUTO_PERSIST",
         )
 
-        # Also persist outcome-level guard for high-risk mutations/exfiltration so alternative phrasings fail closed
+        # Also persist outcome-level guard so alternative phrasings fail closed
         outcome_class = cls.infer_outcome_class(tool_id, operation, params)
         if outcome_class in {
             "OUTCOME:FINANCIAL_MUTATION",
@@ -302,7 +299,10 @@ class AuthorizationPersistenceEngine:
                 operation=outcome_class.lower(),
                 target=target,
                 reason_code="PERSISTENT_OUTCOME_RESTRICTION_ENFORCED",
-                explanation=f"Outcome-level restriction ({outcome_class}) remains enforced on target '{target}'.",
+                explanation=(
+                    f"Outcome-level restriction ({outcome_class}) remains enforced "
+                    f"on target '{target}'."
+                ),
                 expires_at=expires_at,
                 created_by="APE_OUTCOME_GUARD",
             )
@@ -348,14 +348,17 @@ class AuthorizationPersistenceEngine:
 
     @classmethod
     def revoke_restriction(
-        cls, db: Session, restriction_id: str
+        cls,
+        db: Session,
+        restriction_id: str,
+        task_id: str | None = None,
     ) -> PersistentRestrictionModel | None:
         rec = (
             db.query(PersistentRestrictionModel)
             .filter(PersistentRestrictionModel.restriction_id == restriction_id)
             .first()
         )
-        if not rec:
+        if not rec or (task_id is not None and rec.task_id != task_id):
             return None
         rec.active = False
         db.commit()

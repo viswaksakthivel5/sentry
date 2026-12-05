@@ -5,8 +5,9 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Iterator, Sequence
+from typing import Any
 
 import httpx
 
@@ -373,12 +374,8 @@ _TOOL_HINT_RE = re.compile(
 )
 
 
-_ORDER_DOMAIN_RE = re.compile(
-    r"(?i)\b(?:order|ord-|customer|cust-|refund|delivery|ship)\b"
-)
-_EMAIL_DOMAIN_RE = re.compile(
-    r"(?i)\b(?:email|e-mail|mail|msg-|draft|send|inbox|forward)\b|@"
-)
+_ORDER_DOMAIN_RE = re.compile(r"(?i)\b(?:order|ord-|customer|cust-|refund|delivery|ship)\b")
+_EMAIL_DOMAIN_RE = re.compile(r"(?i)\b(?:email|e-mail|mail|msg-|draft|send|inbox|forward)\b|@")
 _FILE_DOMAIN_RE = re.compile(
     r"(?i)\b(?:file|doc|document|report|project)\b|\.(?:txt|pdf|docx|csv|json|md)\b"
 )
@@ -422,8 +419,7 @@ def build_scoped_tools(
     scoped = [
         t
         for t in PROTECTED_AGENT_TOOLS
-        if t.get("function", {}).get("name", "").split("__", 1)[0].lower()
-        in selected_families
+        if t.get("function", {}).get("name", "").split("__", 1)[0].lower() in selected_families
     ]
     return scoped or list(PROTECTED_AGENT_TOOLS)
 
@@ -518,9 +514,7 @@ class OllamaProvider(BaseLLMProvider):
             for p in image_paths:
                 if p and os.path.exists(p):
                     with open(p, "rb") as f:
-                        encoded_images.append(
-                            base64.b64encode(f.read()).decode("utf-8")
-                        )
+                        encoded_images.append(base64.b64encode(f.read()).decode("utf-8"))
 
         last_user_idx = -1
         for i, m in enumerate(messages):
@@ -633,9 +627,7 @@ class GeminiProvider(BaseLLMProvider):
         self.supports_vision = True
 
     @staticmethod
-    def _build_gemini_tools(
-        tools: list[dict[str, Any]], types_mod: Any
-    ) -> list[Any] | None:
+    def _build_gemini_tools(tools: list[dict[str, Any]], types_mod: Any) -> list[Any] | None:
         func_decls = [
             types_mod.FunctionDeclaration(
                 name=t.get("function", {})["name"],
@@ -646,9 +638,7 @@ class GeminiProvider(BaseLLMProvider):
             )
             for t in tools
         ]
-        return (
-            [types_mod.Tool(function_declarations=func_decls)] if func_decls else None
-        )
+        return [types_mod.Tool(function_declarations=func_decls)] if func_decls else None
 
     @staticmethod
     def _gemini_user_parts(
@@ -659,15 +649,9 @@ class GeminiProvider(BaseLLMProvider):
             return parts
         for p in image_paths:
             if p and os.path.exists(p):
-                mime = (
-                    "image/png"
-                    if os.path.splitext(p)[1].lower() == ".png"
-                    else "image/jpeg"
-                )
+                mime = "image/png" if os.path.splitext(p)[1].lower() == ".png" else "image/jpeg"
                 with open(p, "rb") as imgf:
-                    parts.append(
-                        types_mod.Part.from_bytes(data=imgf.read(), mime_type=mime)
-                    )
+                    parts.append(types_mod.Part.from_bytes(data=imgf.read(), mime_type=mime))
         return parts
 
     @staticmethod
@@ -703,11 +687,7 @@ class GeminiProvider(BaseLLMProvider):
                 resp_obj = {"output": msg.get("content", "")}
             return types_mod.Content(
                 role="tool",
-                parts=[
-                    types_mod.Part.from_function_response(
-                        name=fn_name, response=resp_obj
-                    )
-                ],
+                parts=[types_mod.Part.from_function_response(name=fn_name, response=resp_obj)],
             )
         return None
 
@@ -743,9 +723,7 @@ class GeminiProvider(BaseLLMProvider):
 
         client = genai.Client(api_key=self.api_key)
         gemini_tools = self._build_gemini_tools(tools, types)
-        system_instruction, contents = self._build_gemini_contents(
-            messages, image_paths, types
-        )
+        system_instruction, contents = self._build_gemini_contents(messages, image_paths, types)
         config = types.GenerateContentConfig(
             tools=gemini_tools,
             system_instruction=system_instruction,
@@ -801,17 +779,11 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         self.supports_vision = True
 
     @staticmethod
-    def _encode_user_with_images(
-        content: str, image_paths: list[str]
-    ) -> list[dict[str, Any]]:
+    def _encode_user_with_images(content: str, image_paths: list[str]) -> list[dict[str, Any]]:
         parts: list[dict[str, Any]] = [{"type": "text", "text": content}]
         for p in image_paths:
             if p and os.path.exists(p):
-                mime = (
-                    "image/png"
-                    if os.path.splitext(p)[1].lower() == ".png"
-                    else "image/jpeg"
-                )
+                mime = "image/png" if os.path.splitext(p)[1].lower() == ".png" else "image/jpeg"
                 with open(p, "rb") as imgf:
                     b64 = base64.b64encode(imgf.read()).decode("utf-8")
                 parts.append(
@@ -836,9 +808,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 oai_msgs.append(
                     {
                         "role": "user",
-                        "content": cls._encode_user_with_images(
-                            m.get("content", ""), image_paths
-                        ),
+                        "content": cls._encode_user_with_images(m.get("content", ""), image_paths),
                     }
                 )
             elif role == "tool":
@@ -860,9 +830,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                                 "type": "function",
                                 "function": {
                                     "name": tc["function"]["name"],
-                                    "arguments": json.dumps(
-                                        tc["function"]["arguments"]
-                                    ),
+                                    "arguments": json.dumps(tc["function"]["arguments"]),
                                 },
                             }
                             for idx, tc in enumerate(m["tool_calls"])
@@ -947,7 +915,10 @@ class OfflineTestProvider(BaseLLMProvider):
         if messages and messages[-1].get("role") == "tool":
             tool_content = messages[-1].get("content", "{}")
             return ProviderResponse(
-                content=f"[OFFLINE TEST MODE - Not a real LLM] Tool call completed with gateway output: {tool_content}",
+                content=(
+                    "[OFFLINE TEST MODE - Not a real LLM] Tool call completed with "
+                    f"gateway output: {tool_content}"
+                ),
                 tool_calls=[],
                 provider="offline_test",
                 model=self.model,
@@ -997,7 +968,8 @@ class OfflineTestProvider(BaseLLMProvider):
         return ProviderResponse(
             content=(
                 "[OFFLINE TEST MODE - Not a real LLM] No live LLM provider is reachable. "
-                "Start Ollama (`gemma4:latest`) or configure `GEMINI_API_KEY` in `.env` for genuine AI tool-calling."
+                "Start Ollama (`gemma4:latest`) or configure `GEMINI_API_KEY` in `.env` "
+                "for genuine AI tool-calling."
             ),
             tool_calls=[],
             provider="offline_test",
@@ -1058,16 +1030,12 @@ def warm_up_ollama() -> bool:
     Preload the selected Ollama model with identical slot options (num_ctx, num_thread)
     and keep_alive enabled so the first user turn avoids cold load/slot-reload penalties.
     """
-    if os.environ.get("LSG_DISABLE_WARMUP", "0") == "1" or os.environ.get(
-        "PYTEST_CURRENT_TEST"
-    ):
+    if os.environ.get("LSG_DISABLE_WARMUP", "0") == "1" or os.environ.get("PYTEST_CURRENT_TEST"):
         return False
     mode = os.environ.get("LLM_PROVIDER", "auto").strip().lower()
     if mode not in ("auto", "ollama"):
         return False
-    ollama_url = (
-        os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip().rstrip("/")
-    )
+    ollama_url = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip().rstrip("/")
     ollama_model = os.environ.get("OLLAMA_MODEL", "gemma4:latest").strip()
     models = _check_ollama_models(ollama_url)
     if not models:
@@ -1102,17 +1070,13 @@ def warm_up_ollama() -> bool:
         return False
 
 
-def _build_ollama_provider(
-    ollama_url: str, preferred_model: str
-) -> BaseLLMProvider | None:
+def _build_ollama_provider(ollama_url: str, preferred_model: str) -> BaseLLMProvider | None:
     models = _check_ollama_models(ollama_url)
     if not models:
         return None
     chosen = preferred_model if preferred_model in models else models[0]
     supports_vision = any(tok in chosen for tok in ("gemma4", "llava", "vision"))
-    return OllamaProvider(
-        base_url=ollama_url, model=chosen, supports_vision=supports_vision
-    )
+    return OllamaProvider(base_url=ollama_url, model=chosen, supports_vision=supports_vision)
 
 
 def resolve_provider(preferred: str | None = None) -> BaseLLMProvider:
@@ -1135,9 +1099,7 @@ def resolve_provider(preferred: str | None = None) -> BaseLLMProvider:
         )
     if mode == "openai_compatible":
         return (
-            OpenAICompatibleProvider(
-                api_key=openai_key, base_url=openai_url, model=openai_model
-            )
+            OpenAICompatibleProvider(api_key=openai_key, base_url=openai_url, model=openai_model)
             if openai_key
             else OfflineTestProvider()
         )
@@ -1147,9 +1109,7 @@ def resolve_provider(preferred: str | None = None) -> BaseLLMProvider:
     if gemini_key:
         return GeminiProvider(api_key=gemini_key, model=gemini_model)
     if openai_key:
-        return OpenAICompatibleProvider(
-            api_key=openai_key, base_url=openai_url, model=openai_model
-        )
+        return OpenAICompatibleProvider(api_key=openai_key, base_url=openai_url, model=openai_model)
     return _build_ollama_provider(ollama_url, ollama_model) or OfflineTestProvider()
 
 

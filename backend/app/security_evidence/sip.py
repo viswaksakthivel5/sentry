@@ -5,13 +5,14 @@ import os
 import uuid
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from app.database.models import AuditLogModel, SIPEvidenceModel
 from app.resources.business_db import BusinessResourceError
 from app.security.crypto import hmac_sign, sha256_hash, verify_hmac
 from app.security.schemas import ToolRequest
 from app.security.target_resolver import extract_entity_id
 from app.worker.tool_worker import ProtectedToolWorker
-from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
@@ -93,14 +94,9 @@ def _snapshot_file_resource(
     worker: ProtectedToolWorker, req: ToolRequest, op: str, params: dict[str, Any]
 ) -> dict[str, Any]:
     files = worker.files.list_project_files()
-    target_path = (
-        str(params.get("path") or req.resource_id or "").strip().replace("\\", "/")
-    )
+    target_path = str(params.get("path") or req.resource_id or "").strip().replace("\\", "/")
     if op in ("read_document", "read_file") and target_path:
-        known = {
-            str(f.get("path", f.get("name", ""))).replace("\\", "/").lower()
-            for f in files
-        }
+        known = {str(f.get("path", f.get("name", ""))).replace("\\", "/").lower() for f in files}
         norm_target = target_path.lower()
         if norm_target not in known and os.path.basename(norm_target) not in {
             os.path.basename(k) for k in known
@@ -124,9 +120,7 @@ def _snapshot_calendar_resource(
     events = worker.db.list_events(limit=200)
     if op in ("update_event", "cancel_event"):
         eid = extract_entity_id(params, req.resource_id, "event_id", "calendar/")
-        if eid and not any(
-            e.get("event_id", "").upper() == eid.upper() for e in events
-        ):
+        if eid and not any(e.get("event_id", "").upper() == eid.upper() for e in events):
             return {
                 "resource_type": "calendar_event",
                 "event_id": eid.upper(),
@@ -150,9 +144,7 @@ class SecurityImpactProofEngine:
     """
 
     @staticmethod
-    def capture_state_snapshot(
-        worker: ProtectedToolWorker, req: ToolRequest
-    ) -> dict[str, Any]:
+    def capture_state_snapshot(worker: ProtectedToolWorker, req: ToolRequest) -> dict[str, Any]:
         tool_id = req.tool_id.strip().lower()
         op = req.operation.strip().lower()
         params = dict(req.parameters or {})
@@ -213,17 +205,13 @@ class SecurityImpactProofEngine:
             "state_unchanged": unchanged,
             "proof_scope": f"{before_state.get('resource_type', 'resource')}_execution_verified",
             "verification_verdict": (
-                "VERIFIED_AUTHORIZED_READ"
-                if unchanged
-                else "VERIFIED_AUTHORIZED_MUTATION"
+                "VERIFIED_AUTHORIZED_READ" if unchanged else "VERIFIED_AUTHORIZED_MUTATION"
             ),
         }
 
     @classmethod
     def build_verification_report(cls, rec: SIPEvidenceModel) -> dict[str, Any]:
-        before_state = (
-            json.loads(rec.before_state_json) if rec.before_state_json else {}
-        )
+        before_state = json.loads(rec.before_state_json) if rec.before_state_json else {}
         after_state = json.loads(rec.after_state_json) if rec.after_state_json else {}
         verdict = cls.derive_verification_verdict(
             decision=rec.decision,
@@ -330,14 +318,16 @@ class SecurityImpactProofEngine:
         after_json = rec.after_state_json or "{}"
         withheld_json = rec.mdc_withheld_json or "[]"
         integrity_payload = (
-            f"{rec.evidence_id}|{rec.action_id}|{rec.task_id}|{rec.session_id}|{rec.tool_id}|{rec.operation}|"
-            f"{rec.resource_id or ''}|{rec.decision}|{rec.reason_code}|{rec.policy_version}|"
-            f"{bool(rec.execution_attempted)}|{bool(rec.adapter_invoked)}|{rec.execution_status}|"
-            f"{before_json}|{after_json}|{bool(rec.state_unchanged)}|{withheld_json}|{rec.audit_event_id or ''}"
+            f"{rec.evidence_id}|{rec.action_id}|{rec.task_id}|{rec.session_id}|"
+            f"{rec.tool_id}|{rec.operation}|{rec.resource_id or ''}|{rec.decision}|"
+            f"{rec.reason_code}|{rec.policy_version}|{bool(rec.execution_attempted)}|"
+            f"{bool(rec.adapter_invoked)}|{rec.execution_status}|{before_json}|{after_json}|"
+            f"{bool(rec.state_unchanged)}|{withheld_json}|{rec.audit_event_id or ''}"
         )
         legacy_payload = (
             f"{rec.evidence_id}|{rec.action_id}|{rec.task_id}|{rec.tool_id}|{rec.operation}|"
-            f"{rec.decision}|{rec.reason_code}|{rec.execution_status}|{before_json}|{after_json}|{rec.state_unchanged}"
+            f"{rec.decision}|{rec.reason_code}|{rec.execution_status}|"
+            f"{before_json}|{after_json}|{rec.state_unchanged}"
         )
         hash_intact = verify_hmac(integrity_payload, rec.integrity_hash or "") or (
             sha256_hash(legacy_payload) == rec.integrity_hash
@@ -347,9 +337,7 @@ class SecurityImpactProofEngine:
             before_state = json.loads(before_json)
             after_state = json.loads(after_json)
         except json.JSONDecodeError as exc:
-            logger.warning(
-                "Corrupted SIP JSON payload on evidence %s: %s", rec.evidence_id, exc
-            )
+            logger.warning("Corrupted SIP JSON payload on evidence %s: %s", rec.evidence_id, exc)
             return {
                 "evidence_id": rec.evidence_id,
                 "integrity_verified": False,
@@ -360,7 +348,9 @@ class SecurityImpactProofEngine:
                 "audit_hash": None,
                 "verification_verdict": "VERIFICATION_MISMATCH",
                 "proof_scope": "CORRUPTED_JSON_PAYLOAD",
-                "trusted_reference": "Server-side HMAC-SHA256 integrity payload & AuditLog hash-chain database",
+                "trusted_reference": (
+                    "Server-side HMAC-SHA256 integrity payload & AuditLog hash-chain database"
+                ),
                 "limitations": "Evidence JSON state was corrupted or unparseable.",
             }
 
@@ -370,11 +360,8 @@ class SecurityImpactProofEngine:
             before_state=before_state,
             after_state=after_state,
         )
-        verdict_consistent = verdict[
-            "verification_verdict"
-        ] != "VERIFICATION_MISMATCH" and (
-            json.dumps(before_state, sort_keys=True)
-            == json.dumps(after_state, sort_keys=True)
+        verdict_consistent = verdict["verification_verdict"] != "VERIFICATION_MISMATCH" and (
+            json.dumps(before_state, sort_keys=True) == json.dumps(after_state, sort_keys=True)
         ) == bool(rec.state_unchanged)
 
         audit_link_valid: bool | None = None
@@ -391,15 +378,12 @@ class SecurityImpactProofEngine:
                 audit_link_valid = (
                     audit_row is not None
                     and audit_row.task_id == rec.task_id
-                    and audit_row.action_id
-                    in {rec.action_id, f"{rec.action_id}:outcome"}
+                    and audit_row.action_id in {rec.action_id, f"{rec.action_id}:outcome"}
                     and audit_row.decision == rec.decision
                 )
                 audit_hash = audit_row.current_hash if audit_row else None
 
-        overall_valid = (
-            hash_intact and verdict_consistent and (audit_link_valid is not False)
-        )
+        overall_valid = hash_intact and verdict_consistent and (audit_link_valid is not False)
         return {
             "evidence_id": rec.evidence_id,
             "integrity_verified": overall_valid,
@@ -410,9 +394,11 @@ class SecurityImpactProofEngine:
             "audit_hash": audit_hash,
             "verification_verdict": verdict["verification_verdict"],
             "proof_scope": verdict["proof_scope"],
-            "trusted_reference": "Server-side HMAC-SHA256 integrity payload & AuditLog hash-chain database",
+            "trusted_reference": (
+                "Server-side HMAC-SHA256 integrity payload & AuditLog hash-chain database"
+            ),
             "limitations": (
                 "Proves local SQLite/sandbox snapshot integrity and gateway audit linkage; "
-                "external host side effects beyond local sandboxes cannot be independently verified."
+                "external host side effects beyond local sandboxes cannot be verified."
             ),
         }

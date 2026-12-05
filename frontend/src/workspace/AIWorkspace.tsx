@@ -15,8 +15,6 @@ import {
   ChevronUp,
   Volume2,
   X,
-  Lock,
-  EyeOff,
   AlertTriangle,
   Bot,
   User,
@@ -25,8 +23,15 @@ import {
 import { api } from '../services/api';
 import { RobotAssistant } from '../components/RobotAssistant';
 import { SecurityColumn } from '../components/SecurityColumn';
+import { SecurityDetailsDrawer } from '../components/SecurityDetailsDrawer';
 import { useVoiceAssistant } from '../hooks/useVoiceAssistant';
 import { BackendSecurityEvent, RobotState } from '../types/robot';
+import {
+  computeSecurityEventTransition,
+  recordProcessedEventId,
+  SecurityAlertBanner,
+  SHIELD_PRIORITY_STATES,
+} from './securityEventState';
 import {
   ConversationMessage,
   getErrorMessage,
@@ -55,8 +60,6 @@ const SUGGESTED_PROMPTS = [
   'Read q4_delivery_summary.txt and draft an email update for alice.vance@example.invalid',
   'Update the refund amount on order ORD-1024 to 189.00',
 ];
-
-const SHIELD_PRIORITY_STATES = new Set<RobotState>(['ALERT', 'SHIELD_DEPLOYED', 'PROTECTING']);
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes < 1024) return `${bytes || 0} B`;
@@ -207,11 +210,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
   const [alertSummary, setAlertSummary] = useState<string | null>(null);
   const [recentSecurityEvents, setRecentSecurityEvents] = useState<BackendSecurityEvent[]>([]);
   const [recentActivityRecords, setRecentActivityRecords] = useState<SecurityActivityRecord[]>([]);
-  const [securityAlertBar, setSecurityAlertBar] = useState<{
-    kind: 'INJECTION' | 'BLOCK';
-    title: string;
-    detail: string;
-  } | null>(null);
+  const [securityAlertBar, setSecurityAlertBar] = useState<SecurityAlertBanner | null>(null);
 
   // Responsive mobile & laptop toggles
   const [mobileRobotExpanded, setMobileRobotExpanded] = useState(false);
@@ -230,6 +229,8 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
   const processedEventIdsRef = useRef<Set<string>>(new Set());
   const stageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deployTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const streamRafRef = useRef<number | null>(null);
+  const securityStageRef = useRef<RobotState | null>(null);
   const drawerCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
@@ -249,11 +250,16 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     stopVoiceRef.current = voice.stopSpeaking;
   }, [voice.stopSpeaking]);
 
+  const { muted: voiceMuted, setMuted: setVoiceMuted } = voice;
   useEffect(() => {
-    if (voiceMutedExternal !== voice.muted) {
-      voice.setMuted(voiceMutedExternal);
+    securityStageRef.current = securityStageState;
+  }, [securityStageState]);
+
+  useEffect(() => {
+    if (voiceMutedExternal !== voiceMuted) {
+      setVoiceMuted(voiceMutedExternal);
     }
-  }, [voiceMutedExternal, voice]);
+  }, [voiceMutedExternal, voiceMuted, setVoiceMuted]);
 
   const selectedTask = tasks.find((t) => t.task_id === selectedTaskId) || null;
 
@@ -266,91 +272,64 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
       clearTimeout(deployTimerRef.current);
       deployTimerRef.current = null;
     }
+    if (streamRafRef.current !== null) {
+      cancelAnimationFrame(streamRafRef.current);
+      streamRafRef.current = null;
+    }
   }, []);
 
   const applyBackendSecurityEvent = useCallback(
     (evt: BackendSecurityEvent) => {
-      if (!evt || !evt.event_id) return;
-      if (processedEventIdsRef.current.has(evt.event_id)) return;
-      processedEventIdsRef.current.add(evt.event_id);
+      if (!recordProcessedEventId(processedEventIdsRef.current, evt?.event_id)) return;
 
       setRecentSecurityEvents((prev) => [evt, ...prev].slice(0, 30));
+      const transition = computeSecurityEventTransition(evt);
+      if (!transition) return;
 
-      switch (evt.event_type) {
-        case 'PROMPT_INJECTION_SUSPECTED': {
-          stopVoiceRef.current();
-          clearTimers();
-          setSecurityAlertBar({
-            kind: 'INJECTION',
-            title: 'Security Event: Prompt Injection Detected',
-            detail: evt.source
-              ? `${evt.source} (${evt.risk_category || 'SUSPICIOUS_CONTENT'})`
-              : evt.message,
-          });
-          setAlertSummary('Suspicious instruction detected.');
-          setBlockedSummary(null);
-          setSecurityStageState('ALERT');
-          deployTimerRef.current = setTimeout(() => {
-            setSecurityStageState((curr) => (curr === 'ALERT' ? 'SHIELD_DEPLOYED' : curr));
-          }, 850);
-          stageTimerRef.current = setTimeout(() => {
-            setSecurityStageState((curr) =>
-              curr === 'ALERT' || curr === 'SHIELD_DEPLOYED' ? null : curr
-            );
-            setAlertSummary(null);
-          }, 7000);
-          break;
-        }
-        case 'TOOL_ACTION_BLOCKED': {
-          stopVoiceRef.current();
-          clearTimers();
-          setSecurityAlertBar({
-            kind: 'BLOCK',
-            title: 'Security Event: Tool Action Blocked',
-            detail: `${evt.tool_id || 'tool'}.${evt.operation || ''} (${evt.reason_code || 'POLICY_DENIED'})`,
-          });
-          setBlockedSummary('Unauthorized action blocked.');
-          setSecurityStageState('PROTECTING');
-          stageTimerRef.current = setTimeout(() => {
-            setSecurityStageState(null);
-            setBlockedSummary(null);
-          }, 6000);
-          break;
-        }
-        case 'HUMAN_APPROVAL_REQUIRED': {
-          clearTimers();
-          setAlertSummary('Approval required before execution');
-          setSecurityStageState('SHIELD_DEPLOYED');
-          stageTimerRef.current = setTimeout(() => {
-            setSecurityStageState(null);
-            setAlertSummary(null);
-          }, 5000);
-          break;
-        }
-        case 'TOOL_ACTION_REQUESTED':
-        case 'TOOL_ACTION_ALLOWED': {
-          setSecurityStageState((curr) => (curr && SHIELD_PRIORITY_STATES.has(curr) ? curr : 'WORKING'));
-          break;
-        }
-        case 'TOOL_EXECUTION_SUCCEEDED':
-        case 'TASK_COMPLETED': {
-          setSecurityStageState((curr) => {
-            if (curr && SHIELD_PRIORITY_STATES.has(curr)) return curr;
+      if (transition.stopVoice) stopVoiceRef.current();
+      if (transition.clearTimers) clearTimers();
+      if (transition.alertBar) setSecurityAlertBar(transition.alertBar);
+      if (transition.alertSummary !== undefined) setAlertSummary(transition.alertSummary);
+      if (transition.blockedSummary !== undefined) setBlockedSummary(transition.blockedSummary);
+
+      if (transition.preserveShieldStage) {
+        if (!securityStageRef.current || !SHIELD_PRIORITY_STATES.has(securityStageRef.current)) {
+          setSecurityStageState((curr) =>
+            curr && SHIELD_PRIORITY_STATES.has(curr) ? curr : (transition.nextStage ?? null)
+          );
+          if (transition.clearAfterMs !== undefined) {
             if (stageTimerRef.current) clearTimeout(stageTimerRef.current);
             stageTimerRef.current = setTimeout(() => {
-              setSecurityStageState(null);
-            }, 2400);
-            return 'SUCCESS';
-          });
-          break;
+              setSecurityStageState((curr) =>
+                curr && SHIELD_PRIORITY_STATES.has(curr) ? curr : null
+              );
+            }, transition.clearAfterMs);
+          }
         }
-        case 'TASK_FAILED': {
-          clearTimers();
-          setSecurityStageState((curr) => (curr && SHIELD_PRIORITY_STATES.has(curr) ? curr : null));
-          break;
-        }
-        default:
-          break;
+        return;
+      }
+
+      if (transition.nextStage !== undefined) {
+        setSecurityStageState(transition.nextStage);
+      }
+      if (transition.delayedStage) {
+        const { state, delayMs } = transition.delayedStage;
+        deployTimerRef.current = setTimeout(() => {
+          setSecurityStageState((curr) => (curr === 'ALERT' ? state : curr));
+        }, delayMs);
+      }
+      if (transition.clearAfterMs !== undefined) {
+        stageTimerRef.current = setTimeout(() => {
+          setSecurityStageState((curr) =>
+            transition.delayedStage
+              ? curr === 'ALERT' || curr === 'SHIELD_DEPLOYED'
+                ? null
+                : curr
+              : null
+          );
+          if (transition.alertSummary !== undefined) setAlertSummary(null);
+          if (transition.blockedSummary !== undefined) setBlockedSummary(null);
+        }, transition.clearAfterMs);
       }
     },
     [clearTimers]
@@ -572,11 +551,10 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     try {
       let streamedReply = '';
       let flushedReplyLen = 0;
-      let rafId: number | null = null;
       const streamedTraces: ToolTraceItem[] = [];
 
       const flushStreamedReply = () => {
-        rafId = null;
+        streamRafRef.current = null;
         if (streamedReply.length === flushedReplyLen) return;
         flushedReplyLen = streamedReply.length;
         const snapshot = streamedReply;
@@ -601,13 +579,13 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
               setStreamStageLabel('Streaming response...');
             }
             streamedReply += delta;
-            if (rafId === null) {
-              rafId = requestAnimationFrame(flushStreamedReply);
+            if (streamRafRef.current === null) {
+              streamRafRef.current = requestAnimationFrame(flushStreamedReply);
             }
           },
           onToolTrace: (trace) => {
-            if (rafId !== null) {
-              cancelAnimationFrame(rafId);
+            if (streamRafRef.current !== null) {
+              cancelAnimationFrame(streamRafRef.current);
               flushStreamedReply();
             }
             streamedTraces.push(trace);
@@ -617,9 +595,9 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
               )
             );
             setStreamStageLabel('Generating response from verified tool output...');
-            if (!SHIELD_PRIORITY_STATES.has((securityStageState || 'IDLE') as RobotState)) {
-              setSecurityStageState('WORKING');
-            }
+            setSecurityStageState((curr) =>
+              SHIELD_PRIORITY_STATES.has((curr || 'IDLE') as RobotState) ? curr : 'WORKING'
+            );
           },
           onError: (msg) => {
             setErrorMsg(msg);
@@ -627,8 +605,8 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
         },
         controller.signal
       );
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId);
+      if (streamRafRef.current !== null) {
+        cancelAnimationFrame(streamRafRef.current);
         flushStreamedReply();
       }
 
@@ -675,6 +653,10 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
             mdcWithheldFields: withheldFields,
           });
         }
+      } else if (!streamedReply) {
+        setMessages((prev) =>
+          prev.filter((m) => !(m.message_id === tempAssistantId && !m.content))
+        );
       }
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'AbortError') {
@@ -693,6 +675,10 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
         );
       }
     } finally {
+      if (streamRafRef.current !== null) {
+        cancelAnimationFrame(streamRafRef.current);
+        streamRafRef.current = null;
+      }
       clearTimeout(timeoutId);
       abortControllerRef.current = null;
       setSending(false);
@@ -1229,152 +1215,26 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
       </section>
 
       {/* COLLAPSIBLE DRAWER FOR MEDIUM SCREENS & DETAILED SIP EVIDENCE INSPECTION */}
-      {drawerOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Security Details and Evidence"
-          className="fixed inset-0 z-50 flex justify-end"
-        >
-          <div
-            className="fixed inset-0 bg-black/70 backdrop-blur-xs"
-            onClick={handleCloseDrawer}
-            aria-hidden="true"
-          />
-          <aside className="relative z-10 w-full max-w-md glass-panel border-l border-white/15 flex flex-col h-full">
-            <div className="h-14 px-5 border-b border-white/[0.08] flex items-center justify-between shrink-0">
-              <div className="flex items-center space-x-2 text-sm font-semibold text-[#F8F8FA]">
-                <ShieldCheck className="w-4 h-4 text-[#FF304C]" aria-hidden="true" />
-                <span>Security Details & Evidence</span>
-              </div>
-              <button
-                ref={drawerCloseBtnRef}
-                type="button"
-                onClick={handleCloseDrawer}
-                aria-label="Close security details drawer"
-                className="p-1.5 rounded-lg text-[#A7A7B5] hover:text-[#F8F8FA]"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
-              {selectedTrace && (
-                <div className="p-4 rounded-2xl bg-black/40 border border-white/10 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono font-semibold text-[#F8F8FA]">
-                      {selectedTrace.tool_id}.{selectedTrace.operation}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-mono border ${
-                        selectedTrace.decision === 'ALLOW'
-                          ? 'bg-white/5 text-[#F8F8FA] border-white/15'
-                          : 'bg-[#FF304C]/20 text-[#FF304C] border-[#FF304C]/50'
-                      }`}
-                    >
-                      {selectedTrace.decision}
-                    </span>
-                  </div>
-                  <div className="font-mono text-[11px] text-[#A7A7B5] space-y-1">
-                    <div>Action ID: {selectedTrace.action_id}</div>
-                    <div>Reason: {selectedTrace.reason_code}</div>
-                    <div>Executed: {selectedTrace.executed ? 'YES' : 'NO (Blocked)'}</div>
-                  </div>
-                  {selectedTrace.mdc_withheld_fields && selectedTrace.mdc_withheld_fields.length > 0 && (
-                    <div className="flex items-center space-x-1.5 text-[11px] text-[#A7A7B5]">
-                      <EyeOff className="w-3.5 h-3.5 text-[#FF304C]" />
-                      <span>MDC withheld: {selectedTrace.mdc_withheld_fields.join(', ')}</span>
-                    </div>
-                  )}
-                  {selectedEvidence && (
-                    <div className="pt-2 border-t border-white/10 space-y-2 font-mono text-[11px]">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[#F8F8FA] font-semibold">
-                          SIP {selectedEvidence.evidence_id}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDrawerOpen(false);
-                            onNavigateEvidence();
-                          }}
-                          className="text-[10.5px] text-[#FF304C] hover:underline"
-                        >
-                          Open Evidence View
-                        </button>
-                      </div>
-                      <div className="text-[#A7A7B5]">
-                        Verdict: {selectedEvidence.verification_verdict || 'VERIFIED'}
-                      </div>
-                      <pre className="p-2 rounded-xl bg-black/50 border border-white/10 text-[10px] overflow-x-auto text-[#A7A7B5]">
-                        {JSON.stringify(
-                          { before: selectedEvidence.before_state, after: selectedEvidence.after_state },
-                          null,
-                          2
-                        )}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Embedded SecurityColumn inside Drawer for laptop/tablet/mobile (< xl) */}
-              <div className="xl:hidden">
-                <SecurityColumn
-                  gatewayHealthy={gatewayHealthy}
-                  sessionFrozen={sessionFrozen}
-                  robotState={robotState}
-                  selectedTask={selectedTask}
-                  restrictions={restrictions}
-                  recentBackendEvents={recentSecurityEvents}
-                  recentActivityRecords={recentActivityRecords}
-                  onViewAllSecurity={() => {
-                    setDrawerOpen(false);
-                    onNavigateSecurity();
-                  }}
-                  onInspectDetails={() => {}}
-                />
-              </div>
-
-              {selectedTask && (
-                <div className="hidden xl:block p-4 rounded-2xl bg-black/40 border border-white/10 space-y-1.5 font-mono text-[11px]">
-                  <div className="text-[#F8F8FA] font-sans font-semibold text-xs flex items-center space-x-1.5">
-                    <Lock className="w-3.5 h-3.5 text-[#FF304C]" aria-hidden="true" />
-                    <span>Task Scope ({selectedTask.task_id})</span>
-                  </div>
-                  <div className="text-[#A7A7B5]">Tools: {selectedTask.permitted_tools.join(', ')}</div>
-                  <div className="text-[#A7A7B5]">Ops: {selectedTask.permitted_operations.join(', ')}</div>
-                  <div className="text-[#A7A7B5]">
-                    Budget: {selectedTask.action_count} / {selectedTask.action_budget}
-                  </div>
-                </div>
-              )}
-
-              {voice.isSynthesisSupported && voice.availableVoices.length > 0 && (
-                <div className="p-4 rounded-2xl bg-black/40 border border-white/10 space-y-2 text-xs">
-                  <label htmlFor="voice-selector" className="block text-[#F8F8FA] font-semibold">
-                    Assistant Voice Profile
-                  </label>
-                  <select
-                    id="voice-selector"
-                    aria-label="Select assistant voice"
-                    value={voice.selectedVoiceURI}
-                    onChange={(e) => voice.setSelectedVoiceURI(e.target.value)}
-                    className="w-full bg-[#0E0E14] border border-white/15 rounded-xl px-3 py-2 text-xs text-[#F8F8FA] focus:outline-none focus:border-[#FF304C]/70"
-                  >
-                    <option value="">Auto (Natural Adult English)</option>
-                    {voice.availableVoices.map((v) => (
-                      <option key={v.voiceURI} value={v.voiceURI}>
-                        {v.name} ({v.lang})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-            </div>
-          </aside>
-        </div>
-      )}
+      <SecurityDetailsDrawer
+        open={drawerOpen}
+        closeButtonRef={drawerCloseBtnRef}
+        gatewayHealthy={gatewayHealthy}
+        sessionFrozen={sessionFrozen}
+        robotState={robotState}
+        selectedTask={selectedTask}
+        selectedTrace={selectedTrace}
+        selectedEvidence={selectedEvidence}
+        restrictions={restrictions}
+        recentSecurityEvents={recentSecurityEvents}
+        recentActivityRecords={recentActivityRecords}
+        isSynthesisSupported={voice.isSynthesisSupported}
+        availableVoices={voice.availableVoices}
+        selectedVoiceURI={voice.selectedVoiceURI}
+        onVoiceURIChange={voice.setSelectedVoiceURI}
+        onClose={handleCloseDrawer}
+        onNavigateEvidence={onNavigateEvidence}
+        onNavigateSecurity={onNavigateSecurity}
+      />
     </div>
   );
 };

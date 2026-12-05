@@ -7,6 +7,8 @@ import sys
 import uuid
 
 import pytest
+from fastapi.testclient import TestClient
+
 from app.agent_client import client as agent_client_module
 from app.agent_client.client import GuardedAgentClient
 from app.database.connection import SessionLocal, init_db
@@ -18,7 +20,6 @@ from app.security.canonicalizer import compute_canonical_fingerprint
 from app.security.crypto import create_bound_execution_ticket
 from app.security.schemas import DecisionEnum, ToolRequest
 from app.worker.tool_worker import ProtectedToolWorker
-from fastapi.testclient import TestClient
 
 client = TestClient(app)
 
@@ -229,7 +230,7 @@ def test_4_authorized_order_updates_genuinely_modify_sqlite(isolated_business_db
     assert res_refund_exec["executed"] is True
     assert fresh_db.get_order("ORD-1002")["refund_amount"] == 50.0
 
-    # C. Excessive refund > order total and invalid status are cleanly rejected & transaction rolled back
+    # C. Excessive refund > total and invalid status are rejected & rolled back
     over_aid = f"act-over-{uuid.uuid4().hex[:6]}"
     res_bad_status = agent.execute_tool(
         action_id=over_aid,
@@ -328,9 +329,7 @@ def test_5_and_6_email_draft_store_and_sending_boundary(isolated_business_db):
     assert persisted["status"] == "DRAFT"
 
     # List & get through gateway
-    res_list = agent.list_email_drafts(
-        task_id=task_id, recipient="alice.vance@example.invalid"
-    )
+    res_list = agent.list_email_drafts(task_id=task_id, recipient="alice.vance@example.invalid")
     assert res_list["executed"] is True
     assert any(d["draft_id"] == draft_id for d in res_list["result_data"]["drafts"])
 
@@ -411,9 +410,7 @@ def test_7_expired_and_revoked_task_contracts_rejected(isolated_business_db):
 
     # Expired contract
     db = SessionLocal()
-    past = datetime.datetime.now(datetime.UTC).replace(
-        tzinfo=None
-    ) - datetime.timedelta(minutes=10)
+    past = datetime.datetime.now(datetime.UTC).replace(tzinfo=None) - datetime.timedelta(minutes=10)
     exp_id = f"task_exp_{uuid.uuid4().hex[:8]}"
     db.add(
         TaskContractModel(
@@ -484,9 +481,7 @@ def test_8_invalid_authorization_tickets_rejected_and_subprocess_boundary(
     wrong_op_ticket = create_bound_execution_ticket(
         "act-tkt-1", fp, "order_tool", "get_order", ttl_seconds=30
     )
-    r_wrong_op = worker.execute_authorized(
-        req, DecisionEnum.ALLOW, "AUTHORIZED", wrong_op_ticket
-    )
+    r_wrong_op = worker.execute_authorized(req, DecisionEnum.ALLOW, "AUTHORIZED", wrong_op_ticket)
     assert r_wrong_op.executed is False
     assert r_wrong_op.reason_code == "GATEWAY_TICKET_INVALID_SIGNATURE"
 
@@ -494,15 +489,11 @@ def test_8_invalid_authorization_tickets_rejected_and_subprocess_boundary(
     valid_ticket = create_bound_execution_ticket(
         "act-tkt-1", fp, "order_tool", "update_order_status", ttl_seconds=30
     )
-    r_ok = worker.execute_authorized(
-        req, DecisionEnum.ALLOW, "AUTHORIZED", valid_ticket
-    )
+    r_ok = worker.execute_authorized(req, DecisionEnum.ALLOW, "AUTHORIZED", valid_ticket)
     assert r_ok.executed is True
     assert isolated_business_db.get_order("ORD-1002")["order_status"] == "CANCELLED"
 
-    r_replay = worker.execute_authorized(
-        req, DecisionEnum.ALLOW, "AUTHORIZED", valid_ticket
-    )
+    r_replay = worker.execute_authorized(req, DecisionEnum.ALLOW, "AUTHORIZED", valid_ticket)
     assert r_replay.executed is False
     assert r_replay.reason_code == "GATEWAY_TICKET_REPLAY_REJECTED"
 
@@ -588,14 +579,10 @@ def test_9_audit_records_reflect_actual_operation_outcomes(isolated_business_db)
     db = SessionLocal()
     try:
         ok_outcome = (
-            db.query(AuditLogModel)
-            .filter(AuditLogModel.action_id == f"{ok_aid}:outcome")
-            .first()
+            db.query(AuditLogModel).filter(AuditLogModel.action_id == f"{ok_aid}:outcome").first()
         )
         fail_outcome = (
-            db.query(AuditLogModel)
-            .filter(AuditLogModel.action_id == f"{fail_aid}:outcome")
-            .first()
+            db.query(AuditLogModel).filter(AuditLogModel.action_id == f"{fail_aid}:outcome").first()
         )
         assert ok_outcome is not None
         assert ok_outcome.execution_status == "SUCCESS"
@@ -649,10 +636,7 @@ def test_10_agent_isolation_no_unguarded_routes_or_self_grant(isolated_business_
         },
     )
     assert self_grant_res.status_code == 403
-    assert (
-        self_grant_res.json()["detail"]["reason_code"]
-        == "AGENT_CONTROL_PLANE_FORBIDDEN"
-    )
+    assert self_grant_res.json()["detail"]["reason_code"] == "AGENT_CONTROL_PLANE_FORBIDDEN"
 
     # C. Agent claiming permissions/user_id in /api/agent/execute payload is blocked
     spoof_res = client.post(

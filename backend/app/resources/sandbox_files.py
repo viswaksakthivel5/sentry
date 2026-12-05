@@ -20,9 +20,7 @@ class SandboxFileStore:
     """
 
     def __init__(self, sandbox_dir: str | None = None):
-        raw_dir = sandbox_dir or os.environ.get(
-            "SANDBOX_FILES_DIR", DEFAULT_SANDBOX_DIR
-        )
+        raw_dir = sandbox_dir or os.environ.get("SANDBOX_FILES_DIR", DEFAULT_SANDBOX_DIR)
         os.makedirs(raw_dir, exist_ok=True)
         self.sandbox_root = os.path.realpath(raw_dir)
         os.makedirs(os.path.join(self.sandbox_root, "reports"), exist_ok=True)
@@ -62,9 +60,7 @@ class SandboxFileStore:
 
     def _resolve_safe_path(self, rel_path: str, must_exist: bool = True) -> str:
         if not rel_path or "\x00" in rel_path:
-            raise BusinessResourceError(
-                "INVALID_FILE_PATH", "Invalid or empty file path."
-            )
+            raise BusinessResourceError("INVALID_FILE_PATH", "Invalid or empty file path.")
 
         cleaned = rel_path.strip().replace("\\", "/")
         if cleaned.startswith("./"):
@@ -111,9 +107,7 @@ class SandboxFileStore:
                 )
             target_dir = os.path.realpath(os.path.join(self.sandbox_root, cleaned))
             root_prefix = self.sandbox_root.rstrip(os.sep) + os.sep
-            if target_dir != self.sandbox_root and not target_dir.startswith(
-                root_prefix
-            ):
+            if target_dir != self.sandbox_root and not target_dir.startswith(root_prefix):
                 raise BusinessResourceError(
                     "SANDBOX_PATH_ESCAPE_BLOCKED",
                     f"Directory '{subdir}' escapes sandbox.",

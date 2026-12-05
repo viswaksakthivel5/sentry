@@ -85,14 +85,11 @@ class DLPClassifier:
         findings: list[dict[str, Any]] = []
         for b64_candidate in re.findall(r"\b[A-Za-z0-9+/]{24,}={0,2}\b", text):
             try:
-                decoded = base64.b64decode(b64_candidate).decode(
-                    "utf-8", errors="ignore"
-                )
+                decoded = base64.b64decode(b64_candidate).decode("utf-8", errors="ignore")
             except (ValueError, UnicodeDecodeError):
                 continue
             if any(
-                k in decoded.lower()
-                for k in ("api_key", "sk-", "password", "secret", "token=")
+                k in decoded.lower() for k in ("api_key", "sk-", "password", "secret", "token=")
             ):
                 findings.append(
                     {
@@ -119,9 +116,7 @@ class DLPClassifier:
             for match in pattern.finditer(text)
         ]
 
-        for am in re.findall(
-            r"\b[2-9]{1}[0-9]{3}[\s\-]?[0-9]{4}[\s\-]?[0-9]{4}\b", text
-        ):
+        for am in re.findall(r"\b[2-9]{1}[0-9]{3}[\s\-]?[0-9]{4}[\s\-]?[0-9]{4}\b", text):
             clean_digits = re.sub(r"[\s\-]", "", am)
             if validate_verhoeff(clean_digits):
                 findings.append(

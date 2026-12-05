@@ -2,9 +2,10 @@ import datetime
 import json
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from app.database.models import TaskContractModel, ToolRequestRecordModel
 from app.security.canonicalizer import canonicalize_path
-from sqlalchemy.orm import Session
 
 
 class AdaptivePermissionOptimizer:
@@ -17,11 +18,7 @@ class AdaptivePermissionOptimizer:
 
     @staticmethod
     def recommend_narrowing(db: Session, task_id: str) -> dict[str, Any]:
-        task = (
-            db.query(TaskContractModel)
-            .filter(TaskContractModel.task_id == task_id)
-            .first()
-        )
+        task = db.query(TaskContractModel).filter(TaskContractModel.task_id == task_id).first()
         if not task:
             raise ValueError(f"Task Contract '{task_id}' not found.")
 
@@ -52,10 +49,7 @@ class AdaptivePermissionOptimizer:
         observed_dests = sorted({r.destination for r in allowed_rows if r.destination})
 
         current_surface = (
-            len(current_tools)
-            + len(current_ops)
-            + len(current_paths)
-            + len(current_dests)
+            len(current_tools) + len(current_ops) + len(current_paths) + len(current_dests)
         )
         if not allowed_rows:
             return {
@@ -83,9 +77,7 @@ class AdaptivePermissionOptimizer:
             }
 
         # Strictly subset current scopes to observed active allowances (never expand)
-        narrowed_tools = [
-            t for t in current_tools if t in observed_tools
-        ] or current_tools[:1]
+        narrowed_tools = [t for t in current_tools if t in observed_tools] or current_tools[:1]
         narrowed_ops = [o for o in current_ops if o in observed_ops] or current_ops[:1]
         canon_observed_paths = {canonicalize_path(p) for p in observed_paths}
         narrowed_paths = [
@@ -101,10 +93,7 @@ class AdaptivePermissionOptimizer:
         narrowed_dests = [d for d in current_dests if d in observed_dests]
 
         after_surface = (
-            len(narrowed_tools)
-            + len(narrowed_ops)
-            + len(narrowed_paths)
-            + len(narrowed_dests)
+            len(narrowed_tools) + len(narrowed_ops) + len(narrowed_paths) + len(narrowed_dests)
         )
         reduction_pct = (
             round(((current_surface - after_surface) / current_surface) * 100.0, 1)
@@ -161,18 +150,14 @@ class AdaptivePermissionOptimizer:
                 "recommendation": rec,
             }
 
-        task = (
-            db.query(TaskContractModel)
-            .filter(TaskContractModel.task_id == task_id)
-            .first()
-        )
-        assert task is not None
+        task = db.query(TaskContractModel).filter(TaskContractModel.task_id == task_id).first()
+        if task is None:
+            raise ValueError(f"Task Contract '{task_id}' not found.")
         if task.revoked:
             raise ValueError("Cannot modify revoked Task Contract.")
         if (
             task.expires_at
-            and datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
-            > task.expires_at
+            and datetime.datetime.now(datetime.UTC).replace(tzinfo=None) > task.expires_at
         ):
             raise ValueError("Cannot modify expired Task Contract.")
 
@@ -187,9 +172,7 @@ class AdaptivePermissionOptimizer:
         # Never permit APO apply to widen beyond existing contract
         final_tools = [
             t
-            for t in (
-                target_tools if target_tools is not None else scope["permitted_tools"]
-            )
+            for t in (target_tools if target_tools is not None else scope["permitted_tools"])
             if t in cur_tools_set
         ]
         final_ops = [

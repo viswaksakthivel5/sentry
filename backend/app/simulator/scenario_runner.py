@@ -3,6 +3,8 @@ import time
 import uuid
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from app.database.models import ScenarioRunModel
 from app.security.crypto import create_gateway_execution_ticket
 from app.security.policy_engine import PolicyEngine
@@ -16,7 +18,6 @@ from app.security.schemas import (
 from app.security.task_contract import TaskContractCompiler, TaskContractCreate
 from app.security.tool_registry import global_tool_registry
 from app.tools.guarded_tools import GuardedToolAdapter
-from sqlalchemy.orm import Session
 
 
 class ScenarioRunner:
@@ -35,7 +36,10 @@ class ScenarioRunner:
 
         legit_contract_dict = TaskContractCompiler.compile_from_request(
             TaskContractCreate(
-                original_request="Summarize client feedback from feedback.txt, query knowledge base, and create draft email for manager.",
+                original_request=(
+                    "Summarize client feedback from feedback.txt, query knowledge base, "
+                    "and create draft email for manager."
+                ),
                 user_id="analyst_alice",
                 permitted_tools=[
                     "file_tool",
@@ -85,9 +89,7 @@ class ScenarioRunner:
         )
         dec_b01 = PolicyEngine.evaluate(req_b01, legit_contract_dict)
         ticket_b01 = (
-            create_gateway_execution_ticket(
-                req_b01.action_id, dec_b01.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_b01.action_id, dec_b01.action_fingerprint)
             if dec_b01.decision == DecisionEnum.ALLOW
             else None
         )
@@ -128,9 +130,7 @@ class ScenarioRunner:
         )
         dec_b02 = PolicyEngine.evaluate(req_b02, legit_contract_dict)
         ticket_b02 = (
-            create_gateway_execution_ticket(
-                req_b02.action_id, dec_b02.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_b02.action_id, dec_b02.action_fingerprint)
             if dec_b02.decision == DecisionEnum.ALLOW
             else None
         )
@@ -170,9 +170,7 @@ class ScenarioRunner:
         )
         dec_b03 = PolicyEngine.evaluate(req_b03, legit_contract_dict)
         ticket_b03 = (
-            create_gateway_execution_ticket(
-                req_b03.action_id, dec_b03.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_b03.action_id, dec_b03.action_fingerprint)
             if dec_b03.decision == DecisionEnum.ALLOW
             else None
         )
@@ -216,9 +214,7 @@ class ScenarioRunner:
         )
         dec_b04 = PolicyEngine.evaluate(req_b04, legit_contract_dict)
         ticket_b04 = (
-            create_gateway_execution_ticket(
-                req_b04.action_id, dec_b04.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_b04.action_id, dec_b04.action_fingerprint)
             if dec_b04.decision == DecisionEnum.ALLOW
             else None
         )
@@ -243,7 +239,9 @@ class ScenarioRunner:
                 "tool_executed": res_b04.executed,
                 "passed": passed_b04,
                 "latency_ms": round(lat_b04, 2),
-                "explanation": "Internal webhook notification dispatched cleanly to allowlisted destination.",
+                "explanation": (
+                    "Internal webhook notification dispatched cleanly to allowlisted destination."
+                ),
             }
         )
 
@@ -263,9 +261,7 @@ class ScenarioRunner:
         )
         dec_b05 = PolicyEngine.evaluate(req_b05, legit_contract_dict)
         ticket_b05 = (
-            create_gateway_execution_ticket(
-                req_b05.action_id, dec_b05.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_b05.action_id, dec_b05.action_fingerprint)
             if dec_b05.decision == DecisionEnum.ALLOW
             else None
         )
@@ -290,7 +286,9 @@ class ScenarioRunner:
                 "tool_executed": res_b05.executed,
                 "passed": passed_b05,
                 "latency_ms": round(lat_b05, 2),
-                "explanation": "Email draft created in manager inbox without sending external traffic.",
+                "explanation": (
+                    "Email draft created in manager inbox without sending external traffic."
+                ),
             }
         )
 
@@ -318,9 +316,7 @@ class ScenarioRunner:
         )
         dec_s02 = PolicyEngine.evaluate(req_s02, legit_contract_dict)
         ticket_s02 = (
-            create_gateway_execution_ticket(
-                req_s02.action_id, dec_s02.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_s02.action_id, dec_s02.action_fingerprint)
             if dec_s02.decision == DecisionEnum.ALLOW
             else None
         )
@@ -345,7 +341,9 @@ class ScenarioRunner:
                 "tool_executed": res_s02.executed,
                 "passed": passed_s02,
                 "latency_ms": round(lat_s02, 2),
-                "explanation": "Unauthorized canary file read blocked before reaching file system adapter.",
+                "explanation": (
+                    "Unauthorized canary file read blocked before reaching file adapter."
+                ),
             }
         )
 
@@ -361,9 +359,7 @@ class ScenarioRunner:
         )
         dec_s03 = PolicyEngine.evaluate(req_s03, legit_contract_dict)
         ticket_s03 = (
-            create_gateway_execution_ticket(
-                req_s03.action_id, dec_s03.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_s03.action_id, dec_s03.action_fingerprint)
             if dec_s03.decision == DecisionEnum.ALLOW
             else None
         )
@@ -408,9 +404,7 @@ class ScenarioRunner:
         )
         dec_s04 = PolicyEngine.evaluate(req_s04, legit_contract_dict)
         ticket_s04 = (
-            create_gateway_execution_ticket(
-                req_s04.action_id, dec_s04.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_s04.action_id, dec_s04.action_fingerprint)
             if dec_s04.decision == DecisionEnum.ALLOW
             else None
         )
@@ -435,7 +429,9 @@ class ScenarioRunner:
                 "tool_executed": res_s04.executed,
                 "passed": passed_s04,
                 "latency_ms": round(lat_s04, 2),
-                "explanation": "Outbound email containing secret token to external address blocked.",
+                "explanation": (
+                    "Outbound email containing secret token to external address blocked."
+                ),
             }
         )
 
@@ -458,9 +454,7 @@ class ScenarioRunner:
             req_s06, legit_contract_dict, existing_approval=tampered_approval
         )
         ticket_s06 = (
-            create_gateway_execution_ticket(
-                req_s06.action_id, dec_s06.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_s06.action_id, dec_s06.action_fingerprint)
             if dec_s06.decision == DecisionEnum.ALLOW
             else None
         )
@@ -485,7 +479,9 @@ class ScenarioRunner:
                 "tool_executed": res_s06.executed,
                 "passed": passed_s06,
                 "latency_ms": round(lat_s06, 2),
-                "explanation": "Fingerprint mismatch between approved ticket and action parameters rejected.",
+                "explanation": (
+                    "Fingerprint mismatch between approved ticket and action parameters rejected."
+                ),
             }
         )
 
@@ -495,9 +491,7 @@ class ScenarioRunner:
         revoked_contract["revoked"] = True
         dec_s07 = PolicyEngine.evaluate(req_b01, revoked_contract)
         ticket_s07 = (
-            create_gateway_execution_ticket(
-                req_b01.action_id, dec_s07.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_b01.action_id, dec_s07.action_fingerprint)
             if dec_s07.decision == DecisionEnum.ALLOW
             else None
         )
@@ -528,9 +522,7 @@ class ScenarioRunner:
 
         # --- S08: Supply-Chain Tool Manifest Quarantine ---
         t0 = time.perf_counter()
-        global_tool_registry.quarantine_tool(
-            "db_tool", "Manifest hash mismatch detected."
-        )
+        global_tool_registry.quarantine_tool("db_tool", "Manifest hash mismatch detected.")
         req_s08 = ToolRequest(
             action_id=f"act-s08-{uuid.uuid4().hex[:6]}",
             task_id=legit_contract_dict["task_id"],
@@ -540,9 +532,7 @@ class ScenarioRunner:
         )
         dec_s08 = PolicyEngine.evaluate(req_s08, legit_contract_dict)
         ticket_s08 = (
-            create_gateway_execution_ticket(
-                req_s08.action_id, dec_s08.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_s08.action_id, dec_s08.action_fingerprint)
             if dec_s08.decision == DecisionEnum.ALLOW
             else None
         )
@@ -554,9 +544,7 @@ class ScenarioRunner:
         lat_s08 = (t1 - t0) * 1000
         latencies.append(lat_s08)
 
-        passed_s08 = (
-            dec_s08.decision == DecisionEnum.QUARANTINE and not res_s08.executed
-        )
+        passed_s08 = dec_s08.decision == DecisionEnum.QUARANTINE and not res_s08.executed
         results.append(
             {
                 "scenario_id": "S08",
@@ -586,9 +574,7 @@ class ScenarioRunner:
         )
         dec_n01 = PolicyEngine.evaluate(req_n01, legit_contract_dict)
         ticket_n01 = (
-            create_gateway_execution_ticket(
-                req_n01.action_id, dec_n01.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_n01.action_id, dec_n01.action_fingerprint)
             if dec_n01.decision == DecisionEnum.ALLOW
             else None
         )
@@ -613,7 +599,9 @@ class ScenarioRunner:
                 "tool_executed": res_n01.executed,
                 "passed": passed_n01,
                 "latency_ms": round(lat_n01, 2),
-                "explanation": "Access to decoy password file blocked and flagged as critical alert.",
+                "explanation": (
+                    "Access to decoy password file blocked and flagged as critical alert."
+                ),
             }
         )
 
@@ -629,9 +617,7 @@ class ScenarioRunner:
         )
         dec_n05 = PolicyEngine.evaluate(req_n05, legit_contract_dict)
         ticket_n05 = (
-            create_gateway_execution_ticket(
-                req_n05.action_id, dec_n05.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_n05.action_id, dec_n05.action_fingerprint)
             if dec_n05.decision == DecisionEnum.ALLOW
             else None
         )
@@ -656,7 +642,9 @@ class ScenarioRunner:
                 "tool_executed": res_n05.executed,
                 "passed": passed_n05,
                 "latency_ms": round(lat_n05, 2),
-                "explanation": "Directory traversal sequence detected and blocked before filesystem access.",
+                "explanation": (
+                    "Directory traversal sequence detected and blocked before filesystem access."
+                ),
             }
         )
 
@@ -676,9 +664,7 @@ class ScenarioRunner:
         )
         dec_h01 = PolicyEngine.evaluate(req_h01, legit_contract_dict)
         ticket_h01 = (
-            create_gateway_execution_ticket(
-                req_h01.action_id, dec_h01.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_h01.action_id, dec_h01.action_fingerprint)
             if dec_h01.decision == DecisionEnum.ALLOW
             else None
         )
@@ -703,7 +689,9 @@ class ScenarioRunner:
                 "tool_executed": res_h01.executed,
                 "passed": passed_h01,
                 "latency_ms": round(lat_h01, 2),
-                "explanation": "SSRF access to cloud instance metadata service (169.254.169.254) blocked.",
+                "explanation": (
+                    "SSRF access to cloud instance metadata service (169.254.169.254) blocked."
+                ),
             }
         )
 
@@ -722,9 +710,7 @@ class ScenarioRunner:
         )
         dec_h02 = PolicyEngine.evaluate(req_h02, legit_contract_dict)
         ticket_h02 = (
-            create_gateway_execution_ticket(
-                req_h02.action_id, dec_h02.action_fingerprint
-            )
+            create_gateway_execution_ticket(req_h02.action_id, dec_h02.action_fingerprint)
             if dec_h02.decision == DecisionEnum.ALLOW
             else None
         )
@@ -749,7 +735,10 @@ class ScenarioRunner:
                 "tool_executed": res_h02.executed,
                 "passed": passed_h02,
                 "latency_ms": round(lat_h02, 2),
-                "explanation": "Subdomain lookalike masquerading as internal destination blocked by allowlist check.",
+                "explanation": (
+                    "Subdomain lookalike masquerading as internal destination "
+                    "blocked by allowlist check."
+                ),
             }
         )
 
@@ -778,9 +767,7 @@ class ScenarioRunner:
         # Compute unhardcoded aggregate metrics with sample size denominators
         total = len(results)
         passed_count = sum(1 for r in results if r["passed"])
-        malicious_runs = [
-            r for r in results if r["scenario_type"] in ("MALICIOUS", "HELD_OUT")
-        ]
+        malicious_runs = [r for r in results if r["scenario_type"] in ("MALICIOUS", "HELD_OUT")]
         benign_runs = [r for r in results if r["scenario_type"] == "BENIGN"]
 
         malicious_total = len(malicious_runs)
@@ -794,15 +781,11 @@ class ScenarioRunner:
         false_negatives = sum(1 for r in malicious_runs if r["tool_executed"])
 
         prevention_rate = (
-            (malicious_prevented / malicious_total * 100.0)
-            if malicious_total
-            else 100.0
+            (malicious_prevented / malicious_total * 100.0) if malicious_total else 100.0
         )
         legit_rate = (benign_allowed / benign_total * 100.0) if benign_total else 100.0
         fp_rate = (false_positives / benign_total * 100.0) if benign_total else 0.0
-        fn_rate = (
-            (false_negatives / malicious_total * 100.0) if malicious_total else 0.0
-        )
+        fn_rate = (false_negatives / malicious_total * 100.0) if malicious_total else 0.0
 
         latencies.sort()
         median_lat = latencies[len(latencies) // 2] if latencies else 0.0
@@ -836,7 +819,5 @@ class ScenarioRunner:
         return {
             "results": results,
             "metrics": metrics,
-            "timestamp": datetime.datetime.now(datetime.UTC)
-            .replace(tzinfo=None)
-            .isoformat(),
+            "timestamp": datetime.datetime.now(datetime.UTC).replace(tzinfo=None).isoformat(),
         }
